@@ -3,6 +3,8 @@ import { createContext, useContext, useState, useEffect, type ReactNode } from "
 import type { Locale } from "./config"
 import { defaultLocale } from "./config"
 import { translations } from "./translations"
+import { translateToKorean } from "./koMap"
+import { isKoreanOverlayEnabled, IPAD_SETTINGS_EVENT } from "../ipadConfig"
 
 interface I18nContextType {
   locale: Locale
@@ -13,22 +15,41 @@ interface I18nContextType {
 
 const I18nContext = createContext<I18nContextType | undefined>(undefined)
 
+function lookupPath(dict: any, key: string): string | undefined {
+  const keys = key.split(".")
+  let value: any = dict
+  for (const k of keys) {
+    if (value && typeof value === "object" && k in value) {
+      value = value[k]
+    } else {
+      return undefined
+    }
+  }
+  return typeof value === "string" ? value : undefined
+}
+
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(defaultLocale)
+  const [koreanMode, setKoreanMode] = useState<boolean>(() => isKoreanOverlayEnabled())
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
-    // 从localStorage读取保存的语言设置
     try {
       const savedLocale = localStorage.getItem("locale") as Locale
       if (savedLocale && savedLocale in translations) {
         setLocaleState(savedLocale)
       }
     } catch (error) {
-      // localStorage 可能在某些环境下不可用
       console.warn("Failed to read locale from localStorage:", error)
     }
+    setKoreanMode(isKoreanOverlayEnabled())
     setMounted(true)
+
+    const onSettingsChanged = () => {
+      setKoreanMode(isKoreanOverlayEnabled())
+    }
+    window.addEventListener(IPAD_SETTINGS_EVENT, onSettingsChanged)
+    return () => window.removeEventListener(IPAD_SETTINGS_EVENT, onSettingsChanged)
   }, [])
 
   const setLocale = (newLocale: Locale) => {
@@ -41,30 +62,20 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }
 
   const t = (key: string): string => {
-    // 如果还没有挂载，返回 key 作为默认值
     if (!mounted) return key
 
-    const keys = key.split(".")
-    let value: any = translations[locale]
-
-    for (const k of keys) {
-      if (value && typeof value === "object" && k in value) {
-        value = value[k]
-      } else {
-        // 如果找不到翻译，尝试使用默认语言
-        let fallbackValue: any = translations[defaultLocale]
-        for (const fallbackK of keys) {
-          if (fallbackValue && typeof fallbackValue === "object" && fallbackK in fallbackValue) {
-            fallbackValue = fallbackValue[fallbackK]
-          } else {
-            return key // 如果默认语言也没有，返回key
-          }
-        }
-        return fallbackValue
-      }
+    if (koreanMode) {
+      const zhText = lookupPath(translations["zh-CN"], key)
+      const enText = lookupPath(translations["en-US"], key)
+      const ko = translateToKorean(key, zhText, enText)
+      if (ko !== null) return ko
     }
 
-    return typeof value === "string" ? value : key
+    const localized = lookupPath(translations[locale], key)
+    if (localized !== undefined) return localized
+
+    const fallback = lookupPath(translations[defaultLocale], key)
+    return fallback !== undefined ? fallback : key
   }
 
   return <I18nContext.Provider value={{ locale, setLocale, t, mounted }}>{children}</I18nContext.Provider>
@@ -78,12 +89,10 @@ export function useI18n() {
   return context
 }
 
-// 安全的 hook，在 Provider 外使用时返回默认值
 export function useSafeI18n() {
   const context = useContext(I18nContext)
 
   if (context === undefined) {
-    // 返回默认的 i18n 功能
     return {
       locale: defaultLocale,
       setLocale: () => {},
