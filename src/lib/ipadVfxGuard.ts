@@ -1,9 +1,10 @@
 // src/lib/ipadVfxGuard.ts
 export interface IpadVfxGuardSettings {
-  disableVfx: boolean;        // 화면 왜곡(VFX) 셰이더 차단
-  preventWhiteout: boolean;   // 하얀 섬광/블룸으로 배경 날아감 방지
-  autoResetOnRestart: boolean;// 재시작 시 셰이더 잔상 자동 초기화
-  maxDpr: number;             // iPad 해상도 배율 상한 (1.25 ~ 2.0)
+  disableVfx: boolean;         // 블룸·왜곡(VFX) 셰이더 강제 차단 (기본 true)
+  preventWhiteout: boolean;    // 하얀 섬광/과노출 차단
+  autoResetOnRestart: boolean; // 재시작 시 셰이더 잔상 자동 초기화
+  hitsoundEnabled: boolean;    // 초저지연 타건음 켜기
+  maxDpr: number;              // iPad 해상도 배율 상한 (GPU 부하·음 끊김 방지)
 }
 
 interface TrackedUniform {
@@ -14,28 +15,26 @@ interface TrackedUniform {
   kind: 'vfx' | 'flash';
 }
 
-const STORAGE_KEY = 're_adojas_ipad_vfx_guard_v1';
+// v2로 키를 변경해 기존 false 캐시를 초기화하고 기본 차단 상태로 즉시 적용
+const STORAGE_KEY = 're_adojas_ipad_vfx_guard_v2';
 
 const DEFAULT_SETTINGS: IpadVfxGuardSettings = {
-  disableVfx: false,
+  disableVfx: true,
   preventWhiteout: true,
   autoResetOnRestart: true,
-  maxDpr: 1.5,
+  hitsoundEnabled: true,
+  maxDpr: 1.25,
 };
 
-// 후처리 왜곡 셰이더 판별 키워드 (일반 타일/행성 셰이더 오작동 방지)
 const POST_SHADER_SOURCE_REGEX =
   /(tDiffuse|glitch|aberration|chromatic|fisheye|hallOfMirrors|mosaic|pixelate|scanline|vhs|radialBlur|gaussian|posterize|bloom|sepia|invert|screenScroll|waveDistort|vignette)/i;
 
-// 차단 대상 왜곡 유니폼 이름
 const VFX_UNIFORM_REGEX =
-  /^(u_?)?(glitch|aberration|chromatic|fisheye|distortion|distort|hall|mirror|mosaic|pixelate|pixelSize|invert|sepia|grayscale|greyscale|blur|radialBlur|gaussian|wave|ripple|scanline|vhs|led|posterize|funk|tunnel|filterIntensity|effectIntensity|vfxIntensity|aberrationAmount|glitchAmount)$/i;
+  /^(u_?)?(glitch|aberration|chromatic|fisheye|distortion|distort|hall|mirror|mosaic|pixelate|pixelSize|invert|sepia|grayscale|greyscale|blur|radialBlur|gaussian|wave|ripple|scanline|vhs|led|posterize|funk|tunnel|filterIntensity|effectIntensity|vfxIntensity|aberrationAmount|glitchAmount|bloomStrength|bloomIntensity|bloomThreshold)$/i;
 
-// 하얀 섬광/과노출 제한 대상 유니폼 이름
 const FLASH_UNIFORM_REGEX =
-  /^(u_?)?(flash|flashAlpha|flashOpacity|flashIntensity|bloomStrength|bloomIntensity|whiteout|exposure|overexpose)$/i;
+  /^(u_?)?(flash|flashAlpha|flashOpacity|flashIntensity|whiteout|exposure|overexpose)$/i;
 
-// 일반 강도 이름 (후처리 프로그램으로 판별된 경우에만 적용)
 const GENERIC_POST_INTENSITY_REGEX = /^(u_?)?(intensity|amount|strength|factor|power|mixAmount)$/i;
 
 let currentSettings: IpadVfxGuardSettings = loadSettings();
@@ -47,7 +46,69 @@ const uniformMetaMap = new WeakMap<
   { program: WebGLProgram; name: string }
 >();
 const trackedUniforms = new Map<string, TrackedUniform>();
-const activeContexts = new Set<WebGLRenderingContext | WebGL2RenderingContext>();
+
+// 초저지연 WebAudio 타건음 엔진 (외부 WAV 로딩 실패 없이 0ms 즉시 반응)
+let hitAudioCtx: AudioContext | null = null;
+let lastHitsoundAt = 0;
+
+function ensureHitAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  if (!hitAudioCtx) {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx) {
+      hitAudioCtx = new AudioCtx({ latencyHint: 'interactive' });
+    }
+  }
+  if (hitAudioCtx && hitAudioCtx.state === 'suspended') {
+    hitAudioCtx.resume().catch(() => {});
+  }
+  return hitAudioCtx;
+}
+
+export function playIpadHitsound(): void {
+  if (!currentSettings.hitsoundEnabled) return;
+  const nowPerf = performance.now();
+  // 터치 직후 판정 호출 시 이중 재생 방지 (22ms 쿨다운)
+  if (nowPerf - lastHitsoundAt < 22) return;
+  lastHitsoundAt = nowPerf;
+
+  const ctx = ensureHitAudioContext();
+  if (!ctx) return;
+
+  const t = ctx.currentTime;
+
+  // 1. 어택 클릭감 (얼불춤 기본 킥/클랩 타격감)
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(210, t);
+  osc.frequency.exponentialRampToValueAtTime(52, t + 0.045);
+
+  gain.gain.setValueAtTime(0.42, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(t);
+  osc.stop(t + 0.06);
+
+  // 2. 고음역 타건 스냅
+  const snapOsc = ctx.createOscillator();
+  const snapGain = ctx.createGain();
+  snapOsc.type = 'sine';
+  snapOsc.frequency.setValueAtTime(1450, t);
+  snapOsc.frequency.exponentialRampToValueAtTime(420, t + 0.018);
+
+  snapGain.gain.setValueAtTime(0.22, t);
+  snapGain.gain.exponentialRampToValueAtTime(0.001, t + 0.022);
+
+  snapOsc.connect(snapGain);
+  snapGain.connect(ctx.destination);
+  snapOsc.start(t);
+  snapOsc.stop(t + 0.025);
+}
 
 function loadSettings(): IpadVfxGuardSettings {
   try {
@@ -58,6 +119,7 @@ function loadSettings(): IpadVfxGuardSettings {
       disableVfx: Boolean(parsed.disableVfx ?? DEFAULT_SETTINGS.disableVfx),
       preventWhiteout: Boolean(parsed.preventWhiteout ?? DEFAULT_SETTINGS.preventWhiteout),
       autoResetOnRestart: Boolean(parsed.autoResetOnRestart ?? DEFAULT_SETTINGS.autoResetOnRestart),
+      hitsoundEnabled: Boolean(parsed.hitsoundEnabled ?? DEFAULT_SETTINGS.hitsoundEnabled),
       maxDpr:
         typeof parsed.maxDpr === 'number' && parsed.maxDpr >= 1 && parsed.maxDpr <= 2
           ? parsed.maxDpr
@@ -79,7 +141,7 @@ export function updateVfxGuardSettings(
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(currentSettings));
   } catch {
-    // Safari 개인정보 보호 모드 등 무시
+    // 무시
   }
   if (patch.disableVfx) {
     resetAllVfxState();
@@ -126,9 +188,6 @@ function resolveUniformKind(
   return null;
 }
 
-/**
- * 현재 활성화된 모든 WebGL 컨텍스트의 후처리/플래시 유니폼을 즉시 0으로 초기화
- */
 export function resetAllVfxState(): number {
   let resetCount = 0;
 
@@ -144,11 +203,10 @@ export function resetAllVfxState(): number {
       }
       resetCount++;
     } catch {
-      // 이미 삭제된 프로그램은 건너뜀
+      // 무시
     }
   });
 
-  // 화면 위 2D Flash 오버레이 캔버스가 남아 있는 경우 투명하게 초기화
   document.querySelectorAll('canvas').forEach((canvas) => {
     const style = window.getComputedStyle(canvas);
     if (style.filter && style.filter !== 'none') {
@@ -174,7 +232,6 @@ function patchWebGLPrototype(
     program: WebGLProgram,
     name: string
   ): WebGLUniformLocation | null {
-    activeContexts.add(this);
     const loc = origGetUniformLocation.call(this, program, name);
     if (loc) {
       uniformMetaMap.set(loc, { program, name });
@@ -209,9 +266,8 @@ function patchWebGLPrototype(
           origUniform1f.call(this, location, 0);
           return;
         }
-        if (kind === 'flash' && currentSettings.preventWhiteout) {
-          // 하얀 섬광으로 배경이 통째로 날아가는 현상 차단 (최대 0.45)
-          const clamped = Math.min(Math.max(x, 0), 0.45);
+        if (kind === 'flash' && (currentSettings.disableVfx || currentSettings.preventWhiteout)) {
+          const clamped = currentSettings.disableVfx ? 0 : Math.min(Math.max(x, 0), 0.35);
           origUniform1f.call(this, location, clamped);
           return;
         }
@@ -228,7 +284,12 @@ function patchWebGLPrototype(
   ): void {
     if (location && currentSettings.disableVfx) {
       const meta = uniformMetaMap.get(location);
-      if (meta && /^(u_?)?(enableFilter|useFilter|vfxEnabled|invertEnabled|glitchEnabled)$/i.test(meta.name)) {
+      if (
+        meta &&
+        /^(u_?)?(enableFilter|useFilter|vfxEnabled|invertEnabled|glitchEnabled|bloomEnabled)$/i.test(
+          meta.name
+        )
+      ) {
         origUniform1i.call(this, location, 0);
         return;
       }
@@ -237,38 +298,59 @@ function patchWebGLPrototype(
   };
 }
 
-/**
- * iPad에서 오디오/재생 위치가 처음으로 돌아갈 때(재시작) 자동 감지하여 셰이더 잔상 제거
- */
-function installAutoRestartDetector(): void {
-  const lastTimeMap = new WeakMap<HTMLMediaElement, number>();
+function installTouchAndFullscreenLock(): void {
+  // 첫 터치 시 오디오 컨텍스트 잠금 해제 + 캔버스 터치 시 즉각 타건음
+  window.addEventListener(
+    'pointerdown',
+    (e: PointerEvent) => {
+      ensureHitAudioContext();
+      const target = e.target as HTMLElement | null;
+      if (target && target.tagName === 'CANVAS') {
+        playIpadHitsound();
+      }
+    },
+    { capture: true, passive: true }
+  );
 
-  const handleTimeCheck = (el: HTMLMediaElement) => {
-    if (!currentSettings.autoResetOnRestart) return;
-    const prev = lastTimeMap.get(el) ?? 0;
-    const now = el.currentTime;
-    lastTimeMap.set(el, now);
+  // 화면 회전 잠금 시도 (PWA 모드에서 가로 고정)
+  try {
+    const orient = screen.orientation as ScreenOrientation & {
+      lock?: (orientation: string) => Promise<void>;
+    };
+    orient?.lock?.('landscape').catch(() => {});
+  } catch {
+    // Safari 미지원 시 무시
+  }
 
-    // 1.5초 이상 재생하다가 0.35초 이전으로 되감겼으면 재시작으로 판단
-    if (prev > 1.5 && now < 0.35) {
-      resetAllVfxState();
-    }
-  };
+  // 일반 Safari 탭에서 열렸을 때만 홈 화면 추가(진짜 전체화면) 안내 표시
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.matchMedia?.('(display-mode: fullscreen)').matches ||
+    (navigator as unknown as { standalone?: boolean }).standalone === true;
 
-  const origPlay = HTMLMediaElement.prototype.play;
-  HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
-    if (currentSettings.autoResetOnRestart && this.currentTime < 0.25) {
-      resetAllVfxState();
-    }
-    this.addEventListener('timeupdate', () => handleTimeCheck(this), { passive: true });
-    this.addEventListener('seeked', () => handleTimeCheck(this), { passive: true });
-    return origPlay.call(this);
-  };
+  const isIpad =
+    /iPad|Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+
+  if (isIpad && !isStandalone && !sessionStorage.getItem('adojas_pwa_tip_dismissed')) {
+    window.addEventListener('DOMContentLoaded', () => {
+      const banner = document.createElement('div');
+      banner.style.cssText =
+        'position:fixed;bottom:12px;left:50%;transform:translateX(-50%);z-index:99999;' +
+        'background:rgba(15,23,42,0.92);color:#fff;padding:8px 14px;border-radius:999px;' +
+        'font-size:12px;display:flex;align-items:center;gap:10px;border:1px solid rgba(255,255,255,0.2);' +
+        'backdrop-filter:blur(8px);box-shadow:0 4px 16px rgba(0,0,0,0.4);';
+      banner.innerHTML =
+        '<span>아래로 내려도 전체화면 유지: 상단 공유(□↑) → <b>홈 화면에 추가</b>로 실행</span>' +
+        '<button style="background:#3b82f6;color:#fff;border:none;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:700;">닫기</button>';
+      banner.querySelector('button')?.addEventListener('click', () => {
+        sessionStorage.setItem('adojas_pwa_tip_dismissed', '1');
+        banner.remove();
+      });
+      document.body.appendChild(banner);
+    });
+  }
 }
 
-/**
- * iPad Retina DPR 상한 적용 (575개 에셋 맵의 중간 프레임 드랍 완화)
- */
 function installIpadDprCap(): void {
   const isIpad =
     /iPad|Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
@@ -283,7 +365,7 @@ function installIpadDprCap(): void {
       },
     });
   } catch {
-    // 브라우저가 재정의를 막는 경우 무시
+    // 무시
   }
 }
 
@@ -293,6 +375,7 @@ declare global {
       getSettings: typeof getVfxGuardSettings;
       updateSettings: typeof updateVfxGuardSettings;
       resetVfx: typeof resetAllVfxState;
+      playHitsound: typeof playIpadHitsound;
     };
   }
 }
@@ -308,11 +391,12 @@ export function installIpadVfxGuard(): void {
   patchWebGLPrototype(
     typeof WebGL2RenderingContext !== 'undefined' ? WebGL2RenderingContext.prototype : undefined
   );
-  installAutoRestartDetector();
+  installTouchAndFullscreenLock();
 
   window.__RE_ADOJAS_IPAD__ = {
     getSettings: getVfxGuardSettings,
     updateSettings: updateVfxGuardSettings,
     resetVfx: resetAllVfxState,
+    playHitsound: playIpadHitsound,
   };
 }
