@@ -4,6 +4,7 @@ import { HashRouter as Router } from "react-router-dom"
 import App from "./App.tsx"
 import { ThemeProvider } from "./hooks/use-theme.tsx"
 import { I18nProvider } from "./lib/i18n/context.tsx"
+import IpadToolkit from "./components/IpadToolkit.tsx"
 import "./index.css"
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
@@ -13,6 +14,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange={false}>
           <I18nProvider>
             <App />
+            <IpadToolkit />
           </I18nProvider>
         </ThemeProvider>
       </Router>
