@@ -99,3 +99,20 @@
 .otto-red {
   filter: brightness(1.05) saturate(2.2) sepia(0.65) hue-rotate(-48deg);
 }
+
+/* iPad Safari 리듬게임 터치 지연 및 오동작(확대/선택/바운스) 차단 */
+html,
+body,
+#root {
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+canvas {
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
