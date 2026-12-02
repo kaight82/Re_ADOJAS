@@ -1,255 +1,370 @@
-import { IMusic } from './types';
+import { OggVorbisDecoder } from "@wasm-audio-decoders/ogg-vorbis"
+import { IMusic } from "./types"
 
-/**
- * Audio context shared between music and hitsounds for synchronized playback
- */
-let sharedAudioContext: AudioContext | null = null;
+let sharedAudioContext: AudioContext | null = null
 
 export function getSharedAudioContext(): AudioContext {
   if (!sharedAudioContext) {
-    sharedAudioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
+    sharedAudioContext = new (window.AudioContext || (window as any).webkitAudioContext)()
   }
-  return sharedAudioContext;
+  return sharedAudioContext
 }
 
 export class HTMLAudioMusic implements IMusic {
-  public audio: HTMLAudioElement;
-  private _isPlaying: boolean = false;
-  private _isPaused: boolean = false;
-  
-  private audioContext: AudioContext | null = null;
-  private analyser: AnalyserNode | null = null;
-  private source: MediaElementAudioSourceNode | null = null;
-  private dataArray: Uint8Array | null = null;
-  
-  // For AudioContext-synchronized timing
-  private contextStartTime: number = 0;  // AudioContext.currentTime when playback started
-  private audioStartOffset: number = 0;  // The offset within the audio when playback started
-  
-  // Scheduled playback
-  private scheduledPlayTime: number = -1;
+  public audio: HTMLAudioElement
+  private _isPlaying: boolean = false
+  private _isPaused: boolean = false
+  private _volume: number = 1
+  private _pitch: number = 1
+  private _src: string = ""
+  private _fallbackHtmlMode: boolean = false
+
+  private audioContext: AudioContext | null = null
+  private gainNode: GainNode | null = null
+  private analyser: AnalyserNode | null = null
+  private sourceNode: AudioBufferSourceNode | null = null
+  private audioBuffer: AudioBuffer | null = null
+  private dataArray: Uint8Array | null = null
+
+  private contextStartTime: number = 0
+  private audioStartOffset: number = 0
+  private loadGeneration: number = 0
+  private loadPromise: Promise<void> | null = null
+  private fallbackTimer: ReturnType<typeof setTimeout> | null = null
 
   constructor() {
-    this.audio = new Audio();
-    this.audio.preload = 'auto';
-    this.audio.crossOrigin = 'anonymous';
+    this.audio = new Audio()
+    this.audio.preload = "auto"
+    this.audio.crossOrigin = "anonymous"
   }
 
-  private initAudioContext(): void {
-    // Use shared audio context for synchronization with hitsounds
-    this.audioContext = getSharedAudioContext();
-    
-    if (this.audioContext.state === 'suspended') {
-      this.audioContext.resume();
+  private ensureAudioContext(): AudioContext {
+    this.audioContext = getSharedAudioContext()
+    if (this.audioContext.state === "suspended") {
+      this.audioContext.resume().catch(() => {})
     }
-    
-    if (this.source) {
-      return; // Already initialized
+    if (!this.gainNode) {
+      this.gainNode = this.audioContext.createGain()
+      this.gainNode.gain.value = this._volume
+      this.analyser = this.audioContext.createAnalyser()
+      this.analyser.fftSize = 256
+      this.dataArray = new Uint8Array(this.analyser.frequencyBinCount)
+      this.gainNode.connect(this.analyser)
+      this.analyser.connect(this.audioContext.destination)
     }
-    
+    return this.audioContext
+  }
+
+  private stopSourceNode(): void {
+    if (this.fallbackTimer !== null) {
+      clearTimeout(this.fallbackTimer)
+      this.fallbackTimer = null
+    }
+    if (this.sourceNode) {
+      try {
+        this.sourceNode.onended = null
+        this.sourceNode.stop()
+        this.sourceNode.disconnect()
+      } catch {
+        // ignore already stopped node
+      }
+      this.sourceNode = null
+    }
+    if (this._fallbackHtmlMode) {
+      this.audio.pause()
+    }
+  }
+
+  private async decodeWithOggFallback(ctx: AudioContext, arrayBuffer: ArrayBuffer): Promise<AudioBuffer> {
     try {
-      this.analyser = this.audioContext.createAnalyser();
-      this.analyser.fftSize = 256;
-      this.dataArray = new Uint8Array(this.analyser.frequencyBinCount);
-      
-      this.source = this.audioContext.createMediaElementSource(this.audio);
-      this.source.connect(this.analyser);
-      this.analyser.connect(this.audioContext.destination);
-    } catch (e) {
-      console.warn("AudioContext failed:", e);
+      return await ctx.decodeAudioData(arrayBuffer.slice(0))
+    } catch {
+      const decoder = new OggVorbisDecoder()
+      try {
+        await decoder.ready
+        const decoded = await decoder.decodeFile(new Uint8Array(arrayBuffer))
+        const channels = Math.max(1, decoded.channelData.length)
+        const frameCount = decoded.samplesDecoded || decoded.channelData[0]?.length || 0
+        const sampleRate = decoded.sampleRate || ctx.sampleRate
+        const outBuffer = ctx.createBuffer(channels, Math.max(1, frameCount), sampleRate)
+        for (let ch = 0; ch < channels; ch++) {
+          const srcCh = decoded.channelData[ch]
+          if (srcCh) {
+            const copy = new Float32Array(srcCh.length)
+            copy.set(srcCh)
+            outBuffer.copyToChannel(copy, ch)
+          }
+        }
+        return outBuffer
+      } finally {
+        try {
+          decoder.free()
+        } catch {
+          // ignore cleanup error
+        }
+      }
     }
   }
 
   load(src: string): void {
-    this.audio.src = src;
-    this.audio.load();
+    this.stop()
+    this._src = src
+    this.audioBuffer = null
+    this._fallbackHtmlMode = false
+
+    if (!src) {
+      this.loadPromise = null
+      return
+    }
+
+    const gen = ++this.loadGeneration
+    const ctx = this.ensureAudioContext()
+
+    this.loadPromise = (async () => {
+      try {
+        const response = await fetch(src)
+        const arrayBuffer = await response.arrayBuffer()
+        if (gen !== this.loadGeneration) return
+        const buffer = await this.decodeWithOggFallback(ctx, arrayBuffer)
+        if (gen !== this.loadGeneration) return
+        this.audioBuffer = buffer
+      } catch (e) {
+        console.warn("[HTMLAudioMusic] WebAudio/OGG decode failed, falling back to HTMLAudioElement:", e)
+        if (gen !== this.loadGeneration) return
+        this._fallbackHtmlMode = true
+        this.audio.src = src
+        this.audio.load()
+      }
+    })()
+  }
+
+  private startBufferPlayback(delaySec: number, offsetSec: number): void {
+    const ctx = this.ensureAudioContext()
+    if (this._fallbackHtmlMode) {
+      this.stopSourceNode()
+      const safeDelay = Math.max(0, delaySec)
+      this.audio.currentTime = Math.max(0, offsetSec)
+      this.audio.volume = this._volume
+      this.audio.playbackRate = this._pitch
+      this.audioStartOffset = Math.max(0, offsetSec)
+      this.contextStartTime = ctx.currentTime + safeDelay
+      this._isPlaying = true
+      this._isPaused = false
+      const startHtml = () => {
+        if (!this._isPlaying || this._isPaused) return
+        this.contextStartTime = ctx.currentTime
+        this.audio.play().catch((err) => console.error("Audio play failed", err))
+      }
+      if (safeDelay <= 0.005) {
+        startHtml()
+      } else {
+        this.fallbackTimer = setTimeout(startHtml, safeDelay * 1000)
+      }
+      return
+    }
+
+    if (!this.audioBuffer || !this.gainNode) return
+
+    this.stopSourceNode()
+
+    const safeDelay = Math.max(0, delaySec)
+    const clampedOffset = Math.max(0, Math.min(offsetSec, Math.max(0, this.audioBuffer.duration - 0.001)))
+
+    const node = ctx.createBufferSource()
+    node.buffer = this.audioBuffer
+    node.playbackRate.value = this._pitch
+    node.connect(this.gainNode)
+
+    const startAt = ctx.currentTime + safeDelay
+    this.contextStartTime = startAt
+    this.audioStartOffset = clampedOffset
+
+    node.onended = () => {
+      if (this.sourceNode === node && this._isPlaying) {
+        this._isPlaying = false
+        this._isPaused = false
+      }
+    }
+
+    node.start(startAt, clampedOffset)
+    this.sourceNode = node
+    this._isPlaying = true
+    this._isPaused = false
   }
 
   play(): void {
-    this.initAudioContext();
-    this.audio.play().catch(e => console.error("Audio play failed", e));
-    
-    // Record sync time
-    if (this.audioContext) {
-      this.contextStartTime = this.audioContext.currentTime;
-      this.audioStartOffset = this.audio.currentTime;
-    }
-    
-    this._isPlaying = true;
-    this._isPaused = false;
+    this.playScheduled(0, this.audioStartOffset)
   }
 
-  /**
-   * Play after a delay (seconds, relative to call time), using wall-clock timing.
-   * HTMLAudioElement can't be scheduled on the AudioContext clock precisely,
-   * so the delay is computed by the caller from the game clock (elapsedTime),
-   * avoiding AudioContext state (suspended/resumed) differences that caused
-   * random early playback when `when - now` collapsed to 0.
-   * @param delay Delay in seconds before playback starts
-   * @param offset Optional offset in seconds within the audio
-   */
   playScheduled(delay: number, offset: number = 0): void {
-    this.initAudioContext();
-    
-    if (!this.audioContext) {
-      this.play();
-      return;
+    this.ensureAudioContext()
+    const safeDelay = Math.max(0, delay)
+    this.audioStartOffset = Math.max(0, offset)
+    this._isPlaying = true
+    this._isPaused = false
+
+    if (this.audioBuffer || this._fallbackHtmlMode) {
+      this.startBufferPlayback(safeDelay, this.audioStartOffset)
+      return
     }
-    
-    const safeDelay = Math.max(0, delay);
-    
-    // Set the start position
-    if (offset > 0) {
-      this.audio.currentTime = offset;
-      this.audioStartOffset = offset;
-    } else {
-      this.audioStartOffset = 0;
+
+    if (this.loadPromise) {
+      const requestedAt = performance.now()
+      const gen = this.loadGeneration
+      this.loadPromise.then(() => {
+        if (gen !== this.loadGeneration || !this._isPlaying || this._isPaused) return
+        const elapsedSec = (performance.now() - requestedAt) / 1000
+        const remainingDelay = safeDelay - elapsedSec
+        if (remainingDelay >= 0) {
+          this.startBufferPlayback(remainingDelay, this.audioStartOffset)
+        } else {
+          this.startBufferPlayback(0, this.audioStartOffset + (-remainingDelay) * this._pitch)
+        }
+      })
     }
-    
-    this.scheduledPlayTime = safeDelay;
-    
-    // Use setTimeout for approximate timing (HTMLAudioElement doesn't support precise scheduling)
-    // We'll adjust the timing in getAudioTime()
-    setTimeout(() => {
-      if (this.scheduledPlayTime === safeDelay) {
-        this.audio.play().catch(e => console.error("Audio play failed", e));
-        this._isPlaying = true;
-        this._isPaused = false;
-      }
-    }, delay * 1000);
   }
 
   pause(): void {
-    // Store current position before pausing
-    if (this.audioContext && this._isPlaying) {
-      this.audioStartOffset = this.getAudioTime();
+    if (this._isPlaying) {
+      this.audioStartOffset = this.getAudioTime()
     }
-    
-    this.audio.pause();
-    this._isPlaying = false;
-    this._isPaused = true;
-    this.scheduledPlayTime = -1;
+    this.stopSourceNode()
+    this._isPlaying = false
+    this._isPaused = true
   }
 
   stop(): void {
-    this.audio.pause();
-    this.audio.currentTime = 0;
-    this._isPlaying = false;
-    this._isPaused = false;
-    this.contextStartTime = 0;
-    this.audioStartOffset = 0;
-    this.scheduledPlayTime = -1;
+    this.stopSourceNode()
+    if (this._fallbackHtmlMode) {
+      this.audio.currentTime = 0
+    }
+    this._isPlaying = false
+    this._isPaused = false
+    this.contextStartTime = 0
+    this.audioStartOffset = 0
   }
 
   resume(): void {
-    if (this._isPaused || (this.audio.paused && this.audio.currentTime > 0)) {
-      this.play();
+    if (this._isPaused) {
+      this.playScheduled(0, this.audioStartOffset)
     }
   }
 
   seek(position: number): void {
-    this.audio.currentTime = position;
-    
-    // Update sync offset
-    if (this.audioContext && this._isPlaying) {
-      this.audioStartOffset = position;
-      this.contextStartTime = this.audioContext.currentTime;
+    const clamped = Math.max(0, position)
+    this.audioStartOffset = clamped
+    if (this._fallbackHtmlMode) {
+      this.audio.currentTime = clamped
+    }
+    if (this._isPlaying && !this._isPaused) {
+      this.startBufferPlayback(0, clamped)
     }
   }
 
-  /**
-   * Get current playback position from AudioContext's time reference
-   * This ensures synchronization with hitsounds that use AudioContext
-   */
   get position(): number {
-    return this.getAudioTime();
+    return this.getAudioTime()
   }
 
-  /**
-   * Get audio time synchronized with AudioContext
-   */
   getAudioTime(): number {
-    if (!this.audioContext || !this._isPlaying) {
-      return this.audio.currentTime;
+    if (this._fallbackHtmlMode && !this._isPlaying) {
+      return this.audio.currentTime
     }
-    
-    // Calculate position based on AudioContext time
-    const elapsed = this.audioContext.currentTime - this.contextStartTime;
-    const pitch = this.audio.playbackRate;
-    const calculatedPosition = this.audioStartOffset + elapsed * pitch;
-    
-    // Clamp to valid range
-    const duration = this.audio.duration || 0;
-    if (duration > 0 && calculatedPosition > duration) {
-      return duration;
+    if (!this.audioContext || !this._isPlaying || this._isPaused) {
+      return this.audioStartOffset
     }
-    
-    return Math.max(0, calculatedPosition);
+    const elapsed = this.audioContext.currentTime - this.contextStartTime
+    if (elapsed <= 0) {
+      return this.audioStartOffset
+    }
+    const calculated = this.audioStartOffset + elapsed * this._pitch
+    const dur = this.duration
+    if (dur > 0 && calculated > dur) {
+      return dur
+    }
+    return Math.max(0, calculated)
   }
 
-  /**
-   * Get AudioContext.currentTime for synchronization
-   */
   get contextTime(): number {
-    return this.audioContext?.currentTime ?? 0;
+    return this.audioContext?.currentTime ?? 0
   }
 
   get duration(): number {
-    return this.audio.duration;
+    if (this.audioBuffer) return this.audioBuffer.duration
+    return Number.isFinite(this.audio.duration) ? this.audio.duration : 0
   }
 
   get volume(): number {
-    return this.audio.volume;
+    return this._volume
   }
 
   set volume(v: number) {
-    this.audio.volume = v;
+    this._volume = Math.max(0, Math.min(1, v))
+    this.audio.volume = this._volume
+    if (this.gainNode) {
+      this.gainNode.gain.value = this._volume
+    }
   }
 
   get pitch(): number {
-    return this.audio.playbackRate;
+    return this._pitch
   }
 
   set pitch(v: number) {
-    this.audio.playbackRate = v;
+    if (this._isPlaying && !this._isPaused) {
+      this.audioStartOffset = this.getAudioTime()
+      this.contextStartTime = this.audioContext?.currentTime ?? this.contextStartTime
+    }
+    this._pitch = v
+    this.audio.playbackRate = v
+    if (this.sourceNode) {
+      this.sourceNode.playbackRate.value = v
+    }
   }
 
   get isPlaying(): boolean {
-      return !this.audio.paused && !this.audio.ended;
+    return this._isPlaying && !this._isPaused
   }
 
   get isPaused(): boolean {
-      return this.audio.paused && !this.audio.ended && this.audio.currentTime > 0;
+    return this._isPaused
   }
 
   get hasAudio(): boolean {
-      // Check if src is set and valid
-      return !!this.audio.src && this.audio.src !== window.location.href;
+    return !!this._src
   }
 
   get amplitude(): number {
-    if (!this.analyser || !this.dataArray) return 0;
-    // Cast to any to bypass strict type checking for Uint8Array buffer types
-    this.analyser.getByteTimeDomainData(this.dataArray as any);
-    
-    let sum = 0;
+    if (!this.analyser || !this.dataArray || !this.isPlaying) return 0
+    this.analyser.getByteTimeDomainData(this.dataArray as any)
+    let sum = 0
     for (let i = 0; i < this.dataArray.length; i++) {
-      const v = (this.dataArray[i] - 128) / 128;
-      sum += v * v;
+      const v = (this.dataArray[i] - 128) / 128
+      sum += v * v
     }
-    return Math.sqrt(sum / this.dataArray.length);
+    return Math.sqrt(sum / this.dataArray.length)
   }
 
   dispose(): void {
-    this.stop();
-    this.audio.src = '';
-    this.audio.remove();
-    // Don't close shared audio context - it's shared with hitsounds
-    if (this.source) {
+    this.stop()
+    this.audioBuffer = null
+    this._src = ""
+    this.audio.src = ""
+    this.audio.remove()
+    if (this.gainNode) {
       try {
-        this.source.disconnect();
-      } catch (e) {}
-      this.source = null;
+        this.gainNode.disconnect()
+      } catch {
+        // ignore
+      }
+      this.gainNode = null
+    }
+    if (this.analyser) {
+      try {
+        this.analyser.disconnect()
+      } catch {
+        // ignore
+      }
+      this.analyser = null
     }
   }
 }
