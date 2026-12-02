@@ -4927,6 +4927,10 @@ export class Player implements IPlayer {
     if (this.timelineManager.isRewound(t0)) {
       this.bloomEnabled = false;
       this.filterManager?.reset();
+      this.flashEffect?.stop();
+this.flashEffect?.reset();
+this.hallOfMirrors?.reset();
+(window as any).__RE_ADOJAS_IPAD__?.resetVfx?.();
       this.tileColorManager?.initTileColors();
       this.tiles?.forEach((_, id) => this.updateTileMeshColor(parseInt(id)));
     }
@@ -4956,6 +4960,7 @@ export class Player implements IPlayer {
             break;
         }
       }
+      if (!(window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) this.filterManager?.update(t0);
       this.filterManager?.update(t0);
       this.perfAdd('events', performance.now() - tP);
     }
@@ -5648,6 +5653,7 @@ export class Player implements IPlayer {
   }
 
   private processHallOfMirrorsEvent(event: any): void {
+    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) { this.homEnabled = false; return; }
       const v = event?.enabled;
       this.homEnabled = !(v === false || v === 0 || v === '0' || v === 'Disabled' || v === 'false');
       if (this.homEnabled) this.homEverUsed = true;
@@ -5658,6 +5664,7 @@ export class Player implements IPlayer {
 
   /** 跳转/从中间开始播放时，按当前时间重算 HOM 开关（不能只等事件再次触发）。 */
   private applyHallOfMirrorsAt(timeInLevel: number): void {
+    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) { this.homEnabled = false; return; }
       let on = false;
       let latest = -Infinity;
       const actions = this.levelData?.actions;
@@ -5679,6 +5686,7 @@ export class Player implements IPlayer {
   }
 
   private processFilterEvent(event: any, eventTimeSec: number): void {
+    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) return;
       if (!this.filterManager) return;
       const floor = Number(event?.floor ?? 0);
       const bpm = this.tileBPM[floor] || 100;
@@ -5688,6 +5696,7 @@ export class Player implements IPlayer {
   }
 
   private processBloomEvent(event: any): void {
+    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) { this.bloomEnabled = false; this.bloomEffect?.setEnabled(false); return; }
       const enabled = event.enabled;
       
       if (enabled === true || enabled === 'Enabled' || enabled === '') {
@@ -6132,6 +6141,8 @@ export class Player implements IPlayer {
         // HOM 的 history 属于上一段播放画面，重新开始时必须丢弃。
         this.homEnabled = false;
         this.hallOfMirrors?.reset();
+    this.filterManager?.reset();
+(window as any).__RE_ADOJAS_IPAD__?.resetVfx?.();
 
         // Reset decorations
         if (this.decorationManager) {
@@ -6312,6 +6323,9 @@ export class Player implements IPlayer {
     }
     // 跳转后 history 是旧时间点的画面，继续铺会形成错误残影。
     this.hallOfMirrors?.reset();
+    this.flashEffect?.reset();
+this.filterManager?.reset();
+(window as any).__RE_ADOJAS_IPAD__?.resetVfx?.();
     this.applyHallOfMirrorsAt(timeInLevel);
     // 装饰时间线是有状态的逐帧采样：往回/跨段 seek 后必须恢复 Add 初始值，
     // 再采样当前时间。否则首个关键帧之前的 opacity/visible 会沿用旧段落状态。
@@ -6685,6 +6699,7 @@ export class Player implements IPlayer {
   }
 
   private processFlashEvent(event: any): void {
+    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) return;
     if (!this.flashEffect) return;
     
     const bpm = this.tileBPM[event.floor] || 100;
@@ -6694,6 +6709,11 @@ export class Player implements IPlayer {
     // 时长为拍数 → 秒（duration *= crotchet）
     if (event.duration !== undefined) {
         event = { ...event, duration: event.duration * secPerBeat };
+    }
+    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.preventWhiteout) {
+      event = { ...event };
+      if (typeof event.startOpacity === 'number') event.startOpacity = Math.min(event.startOpacity, 45);
+      if (typeof event.endOpacity === 'number') event.endOpacity = Math.min(event.endOpacity, 45);
     }
     
     // plane 是字符串 "Foreground"/"Background"（兼容数字 1/0 与 "BG"/"FG"）
