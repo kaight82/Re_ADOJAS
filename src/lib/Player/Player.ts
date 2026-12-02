@@ -6707,6 +6707,7 @@ export class Player implements IPlayer {
   }
 
   private processShakeScreenEvent(event: any): void {
+    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) return;
     if (!this.shakeScreen) return;
     
     const bpm = this.tileBPM[event.floor] || 100;
