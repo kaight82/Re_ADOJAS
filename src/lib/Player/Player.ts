@@ -5676,6 +5676,11 @@ this.hallOfMirrors?.reset();
 
   /** 跳转/从中间开始播放时，按当前时间重算 HOM 开关（不能只等事件再次触发）。 */
   private applyHallOfMirrorsAt(timeInLevel: number): void {
+          if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) {
+          this.homEnabled = false;
+          return;
+      }
+
     if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) { this.homEnabled = false; return; }
       let on = false;
       let latest = -Infinity;
@@ -5698,7 +5703,7 @@ this.hallOfMirrors?.reset();
   }
 
   private processFilterEvent(event: any, eventTimeSec: number): void {
-    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) return;
+      if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) return;
       if (!this.filterManager) return;
       const floor = Number(event?.floor ?? 0);
       const bpm = this.tileBPM[floor] || 100;
@@ -5707,9 +5712,11 @@ this.hallOfMirrors?.reset();
       this.filterManager.handleEvent(event, eventTimeSec, secPerBeat);
   }
 
-  private processBloomEvent(event: any): void {
-    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) { this.bloomEnabled = false; this.bloomEffect?.setEnabled(false); return; }
-      const enabled = event.enabled;
+        if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) {
+          this.bloomEnabled = false;
+          this.bloomEffect?.setEnabled(false);
+          return;
+      }
       
       if (enabled === true || enabled === 'Enabled' || enabled === '') {
           this.bloomEnabled = true;
@@ -6138,6 +6145,8 @@ this.hallOfMirrors?.reset();
       this.bloomEffect.setIntensity(1);
       this.bloomEffect.setColor('ffffff');
     }
+    this.filterManager?.reset();
+
     
     // Reset Flash effect
     if (this.flashEffect) {
@@ -6332,7 +6341,9 @@ this.hallOfMirrors?.reset();
     }
     if (this.flashEffect) {
       this.flashEffect.stop();
+            this.flashEffect.reset();
     }
+    this.filterManager?.reset();
     // 跳转后 history 是旧时间点的画面，继续铺会形成错误残影。
     this.hallOfMirrors?.reset();
     this.flashEffect?.reset();
