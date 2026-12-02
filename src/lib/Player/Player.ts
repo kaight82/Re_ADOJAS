@@ -4927,6 +4927,11 @@ export class Player implements IPlayer {
     if (this.timelineManager.isRewound(t0)) {
       this.bloomEnabled = false;
       this.filterManager?.reset();
+        this.flashEffect?.stop();
+  this.flashEffect?.reset();
+  this.hallOfMirrors?.reset();
+  (window as any).__RE_ADOJAS_IPAD__?.resetVfx?.();
+
       this.flashEffect?.stop();
 this.flashEffect?.reset();
 this.hallOfMirrors?.reset();
@@ -4938,17 +4943,19 @@ this.hallOfMirrors?.reset();
     // 倒计时 HUD + sndHat tick（预启动倒计时由上方 hold 分支处理，此处仅正常倒计时）
     this.updateCountdown();
 
+    const vfxDisabled = Boolean((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx);
     const triggeredEvents = this.timelineManager.getTriggered(t0);
     {
       const tP = performance.now();
       for (const ev of triggeredEvents) {
         switch (ev.eventType) {
-          case 'Bloom': this.processBloomEvent(ev); break;
-          case 'HallOfMirrors': this.processHallOfMirrorsEvent(ev); break;
-          case 'SetFilter':
-          case 'SetFilterAdvanced': this.processFilterEvent(ev, t0); break;
-          case 'Flash': this.processFlashEvent(ev); break;
-          case 'ShakeScreen': this.processShakeScreenEvent(ev); break;
+                case 'Bloom': if (!(window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) this.processBloomEvent(ev); break;
+      case 'HallOfMirrors': if (!(window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) this.processHallOfMirrorsEvent(ev); break;
+      case 'SetFilter':
+      case 'SetFilterAdvanced': if (!(window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) this.processFilterEvent(ev, t0); break;
+      case 'Flash': if (!(window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) this.processFlashEvent(ev); break;
+      case 'ShakeScreen': if (!(window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) this.processShakeScreenEvent(ev); break;
+
           case 'SetCustomBG':
           case 'CustomBackground': this.processCustomBGEvent(ev); break;
           case 'RecolorTrack': this.processRecolorEvent(ev); break;
@@ -5653,6 +5660,11 @@ this.hallOfMirrors?.reset();
   }
 
   private processHallOfMirrorsEvent(event: any): void {
+          if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) {
+          this.homEnabled = false;
+          return;
+      }
+
     if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) { this.homEnabled = false; return; }
       const v = event?.enabled;
       this.homEnabled = !(v === false || v === 0 || v === '0' || v === 'Disabled' || v === 'false');
