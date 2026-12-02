@@ -7,6 +7,10 @@ import { I18nProvider } from "./lib/i18n/context.tsx"
 import IpadToolkit from "./components/IpadToolkit.tsx"
 import "./index.css"
 
+import { installIpadVfxGuard } from './lib/ipadVfxGuard';
+
+installIpadVfxGuard();
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <>
     <React.StrictMode>
