@@ -139,8 +139,9 @@ export async function repairAdofaiZipForIpad(
       const rawBytes = await entry.async('uint8array');
       if (rawBytes.byteLength >= largeImageBytes) {
         try {
+          const safeBytes = new Uint8Array(rawBytes);
           const resized = await resizeImageBlobIfNeeded(
-            new Blob([rawBytes], { type: 'image/png' }),
+            new Blob([safeBytes], { type: 'image/png' }),
             maxImageDimension
           );
           if (resized && resized.size < rawBytes.byteLength) {
@@ -160,13 +161,11 @@ export async function repairAdofaiZipForIpad(
   }
 
   // 4. 선택된 .adofai 내부 이미지·오디오 경로를 실제 파일명과 1:1 교정
-  //    (ADOFAI 특유의 비표준 JSON 쉼표에도 깨지지 않도록 키 기반 안전 치환)
   let fixedPathCount = 0;
   const missingSet = new Set<string>();
 
   if (mainCandidate) {
     let chartText = await mainCandidate.async('string');
-    // UTF-8 BOM 제거
     chartText = chartText.replace(/^\uFEFF/, '');
 
     const keyGroup = ASSET_KEYS.join('|');
@@ -199,7 +198,7 @@ export async function repairAdofaiZipForIpad(
     outZip.file(mainCandidate.name.normalize('NFC'), chartText);
   }
 
-  // 5. iPad Safari에서 빠르게 생성되도록 STORE(무압축) 또는 레벨 1 압축 사용
+  // 5. iPad Safari에서 빠르게 생성되도록 STORE(무압축) 사용
   const repairedBlob = await outZip.generateAsync({
     type: 'blob',
     compression: 'STORE',
@@ -225,12 +224,10 @@ export async function repairAdofaiZipForIpad(
 
 /**
  * iPad Safari 안전 내보내기 (Export)
- * - 즉시 revokeObjectURL 호출 시 다운로드 실패하는 Safari 버그 방지
  */
 export async function exportBlobForIpad(blob: Blob, filename: string): Promise<void> {
   const file = new File([blob], filename, { type: blob.type || 'application/octet-stream' });
 
-  // 1순위: 일반 앵커 다운로드 (60초 지연 해제로 Safari 다운로드 누락 방지)
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -243,9 +240,7 @@ export async function exportBlobForIpad(blob: Blob, filename: string): Promise<v
 
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 
-  // 2순위: 사용자가 Safari 팝업 차단을 켜둔 경우를 대비해 공유 시트 보조 제공은 옵션
   if (typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
-    // 앵커 다운로드와 중복 실행되지 않도록 에러 시에만 share 폴백으로 쓸 수 있게 유지
     return;
   }
 }
@@ -254,7 +249,6 @@ export async function exportBlobForIpad(blob: Blob, filename: string): Promise<v
  * 수리된 .zip 파일을 현재 화면의 플레이어에 즉시 적용 (Apply)
  */
 export function applyFileToPlayer(file: File): boolean {
-  // 1. 페이지 내 파일 입력창(<input type="file">) 탐색
   const inputs = Array.from(
     document.querySelectorAll<HTMLInputElement>('input[type="file"]')
   );
@@ -270,7 +264,6 @@ export function applyFileToPlayer(file: File): boolean {
     return true;
   }
 
-  // 2. 파일 입력창이 숨겨져 있거나 드래그&드롭 전용인 경우 Drop 이벤트 시뮬레이션
   const dropZone = document.querySelector<HTMLElement>('main, #root, body');
   if (dropZone && typeof DataTransfer !== 'undefined') {
     const dt = new DataTransfer();
