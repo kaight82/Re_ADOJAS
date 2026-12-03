@@ -546,7 +546,16 @@ export class Player implements IPlayer {
 
     // Convert pathData to tiles if needed
     this.convertPathDataToTiles();
-
+    
+        // iPad 도구 '다시 시작' 버튼 전역 연결
+    (window as any).__RE_ADOJAS_RETRY__ = () => {
+      if ((this as any).manualMode) {
+        this.retryManual();
+      } else {
+        (this as any).resetPlayer?.();
+      }
+    };
+    
       public createPlayer(container: HTMLElement): void {
     this.container = container;
 
@@ -8938,5 +8947,9 @@ export class Player implements IPlayer {
     if (this.music) {
       this.music.dispose();
     }
+        this.hideResultOverlay?.();
+    this.disposeMultiPlanetIndicators?.();
+    for (const ring of this.planetRingsById) ring?.dispose();
+    this.planetRingsById = new Array(8).fill(null);
   }
 }
