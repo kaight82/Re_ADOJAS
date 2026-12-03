@@ -6151,26 +6151,26 @@ export class Player implements IPlayer {
       this.bloomEffect.setIntensity(1);
       this.bloomEffect.setColor('ffffff');
     }
+
+    // Reset FilterManager
     this.filterManager?.reset();
 
-    
     // Reset Flash effect
     if (this.flashEffect) {
       this.flashEffect.stop();
       this.flashEffect.reset();
     }
-    
+
     // Reset ShakeScreen
     if (this.shakeScreen) {
       this.shakeScreen.stop();
     }
-    
-        // HOM 的 history 属于上一段播放画面，重新开始时必须丢弃。
-        this.homEnabled = false;
-        this.hallOfMirrors?.reset();
-    this.filterManager?.reset();
-(window as any).__RE_ADOJAS_IPAD__?.resetVfx?.();
 
+    // HOM 的 history 属于上一段播放画面，重新开始时必须丢弃。
+    this.homEnabled = false;
+    this.hallOfMirrors?.reset();
+
+    (window as any).__RE_ADOJAS_IPAD__?.resetVfx?.();
         // Reset decorations
         if (this.decorationManager) {
           this.decorationManager.reset();
@@ -6347,15 +6347,14 @@ export class Player implements IPlayer {
     }
     if (this.flashEffect) {
       this.flashEffect.stop();
-            this.flashEffect.reset();
+      this.flashEffect.reset();
     }
     this.filterManager?.reset();
     // 跳转后 history 是旧时间点的画面，继续铺会形成错误残影。
     this.hallOfMirrors?.reset();
-    this.flashEffect?.reset();
-this.filterManager?.reset();
-(window as any).__RE_ADOJAS_IPAD__?.resetVfx?.();
+    (window as any).__RE_ADOJAS_IPAD__?.resetVfx?.();
     this.applyHallOfMirrorsAt(timeInLevel);
+    
     // 装饰时间线是有状态的逐帧采样：往回/跨段 seek 后必须恢复 Add 初始值，
     // 再采样当前时间。否则首个关键帧之前的 opacity/visible 会沿用旧段落状态。
     if (this.decorationManager && this._decorationsBuilt) {
@@ -6728,36 +6727,45 @@ this.filterManager?.reset();
   }
 
   private processFlashEvent(event: any): void {
-    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) return;
+    const ipadSettings = (window as any).__RE_ADOJAS_IPAD__?.getSettings?.();
+    if (ipadSettings?.disableVfx) return;
     if (!this.flashEffect) return;
-    
+
     const bpm = this.tileBPM[event.floor] || 100;
     // 一拍秒数 = 60 / (bpm * pitch)（tileBPM 已含砖块速度倍率）
     const secPerBeat = 60 / (bpm * this.songPitch);
-    
+
+    const flashEvent = { ...event };
+
     // 时长为拍数 → 秒（duration *= crotchet）
-    if (event.duration !== undefined) {
-        event = { ...event, duration: event.duration * secPerBeat };
+    if (flashEvent.duration !== undefined) {
+      flashEvent.duration = flashEvent.duration * secPerBeat;
     }
-    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.preventWhiteout) {
-      event = { ...event };
-      if (typeof event.startOpacity === 'number') event.startOpacity = Math.min(event.startOpacity, 45);
-      if (typeof event.endOpacity === 'number') event.endOpacity = Math.min(event.endOpacity, 45);
+
+    // 화이트아웃(눈부심) 방지: 시작/끝 투명도 최대 45 제한
+    if (ipadSettings?.preventWhiteout) {
+      if (typeof flashEvent.startOpacity === 'number') {
+        flashEvent.startOpacity = Math.min(flashEvent.startOpacity, 45);
+      }
+      if (typeof flashEvent.endOpacity === 'number') {
+        flashEvent.endOpacity = Math.min(flashEvent.endOpacity, 45);
+      }
     }
-    
+
     // plane 是字符串 "Foreground"/"Background"（兼容数字 1/0 与 "BG"/"FG"）
-    const plane = (event.plane === 'Background' || event.plane === 'BG' || event.plane === 1) ? 'BG' : 'FG';
-    
+    const plane = (flashEvent.plane === 'Background' || flashEvent.plane === 'BG' || flashEvent.plane === 1) ? 'BG' : 'FG';
+
     this.flashEffect.startFlash(
-        this.elapsedTime / 1000,
-        event,
-        plane,
+      this.elapsedTime / 1000,
+      flashEvent,
+      plane,
     );
   }
 
   private processShakeScreenEvent(event: any): void {
     if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) return;
     if (!this.shakeScreen) return;
+
     
     const bpm = this.tileBPM[event.floor] || 100;
     const secPerBeat = 60 / bpm;
