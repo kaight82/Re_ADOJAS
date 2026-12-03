@@ -547,6 +547,9 @@ export class Player implements IPlayer {
     // Convert pathData to tiles if needed
     this.convertPathDataToTiles();
 
+      public createPlayer(container: HTMLElement): void {
+    this.container = container;
+
     // Initialize camera from settings
     this.cameraController = new CameraController(levelData, [], [], this.tilePositions);
     this.cameraController.resetCameraState();
