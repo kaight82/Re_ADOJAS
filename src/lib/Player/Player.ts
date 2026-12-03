@@ -4938,14 +4938,16 @@ export class Player implements IPlayer {
     // 倒计时 HUD + sndHat tick（预启动倒计时由上方 hold 分支处理，此处仅正常倒计时）
     this.updateCountdown();
 
-    const vfxDisabled = Boolean((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx);
+        const ipadSettings = (window as any).__RE_ADOJAS_IPAD__?.getSettings?.();
+    const vfxDisabled = Boolean(ipadSettings?.disableVfx);
+    const liteBloom = Boolean(ipadSettings?.liteBloom);
     const triggeredEvents = this.timelineManager.getTriggered(t0);
     {
       const tP = performance.now();
       for (const ev of triggeredEvents) {
         switch (ev.eventType) {
           case 'Bloom':
-            if (vfxDisabled) break;
+            if (vfxDisabled && !liteBloom) break;
             this.processBloomEvent(ev);
             break;
           case 'HallOfMirrors':
@@ -5379,8 +5381,10 @@ export class Player implements IPlayer {
         if (backdropActive) this.ensureBackdropTarget();
         const backdropReady = backdropActive && !!this.backdropRT && !!this.blitPass;
 
-        const vfxDisabled = Boolean((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx);
-        const bloomActive = !vfxDisabled && this.bloomEnabled && !isWebGPU
+                const ipadSettings = (window as any).__RE_ADOJAS_IPAD__?.getSettings?.();
+        const vfxDisabled = Boolean(ipadSettings?.disableVfx);
+        const allowBloom = !vfxDisabled || Boolean(ipadSettings?.liteBloom);
+        const bloomActive = allowBloom && this.bloomEnabled && !isWebGPU
           && !!this.bloomEffect && this.bloomEffect.getEnabled();
         const filtersActive = !vfxDisabled && !isWebGPU && !!this.filterManager && this.filterManager.hasActive();
         const finalTarget = backdropReady ? this.backdropRT : null;
@@ -5716,8 +5720,11 @@ export class Player implements IPlayer {
       this.filterManager.handleEvent(event, eventTimeSec, secPerBeat);
   }
 
-  private processBloomEvent(event: any): void {
-      if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) {
+    private processBloomEvent(event: any): void {
+      const ipadSettings = (window as any).__RE_ADOJAS_IPAD__?.getSettings?.();
+      const vfxDisabled = Boolean(ipadSettings?.disableVfx);
+      const liteBloom = Boolean(ipadSettings?.liteBloom);
+      if (vfxDisabled && !liteBloom) {
           this.bloomEnabled = false;
           this.bloomEffect?.setEnabled(false);
           return;
@@ -5745,9 +5752,17 @@ export class Player implements IPlayer {
       }
 
       if (this.bloomEffect) {
+          // 라이트 블룸 모드: 눈부심과 GPU 부하 없이 은은한 네온 빛만 유지
+          const safeThreshold = (vfxDisabled && liteBloom)
+            ? Math.max(this.bloomThreshold, 55)
+            : this.bloomThreshold;
+          const safeIntensity = (vfxDisabled && liteBloom)
+            ? Math.min(this.bloomIntensity, 35)
+            : this.bloomIntensity;
+
           this.bloomEffect.setEnabled(this.bloomEnabled);
-          this.bloomEffect.setThreshold(this.bloomThreshold / 100);
-          this.bloomEffect.setIntensity(this.bloomIntensity / 100);
+          this.bloomEffect.setThreshold(safeThreshold / 100);
+          this.bloomEffect.setIntensity(safeIntensity / 100);
           this.bloomEffect.setColor(this.bloomColor);
       }
   }
