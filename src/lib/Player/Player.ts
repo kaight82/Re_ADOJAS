@@ -1493,11 +1493,125 @@ export class Player implements IPlayer {
   public isManualDead(): boolean {
     return this._manualDead;
   }
+  private _manualDeadAt: number = 0;
+  private _lastFailReason: string = '';
+  private _sessionDeaths: number = 0;
+  private _levelCleared: boolean = false;
+  private _deathToastEl: HTMLDivElement | null = null;
+  private _resultOverlayEl: HTMLDivElement | null = null;
 
+  private hideResultOverlay(): void {
+    if (this._deathToastEl) {
+      this._deathToastEl.remove();
+      this._deathToastEl = null;
+    }
+    if (this._resultOverlayEl) {
+      this._resultOverlayEl.remove();
+      this._resultOverlayEl = null;
+    }
+  }
+
+  private showDeathToast(reason: string): void {
+    this.hideResultOverlay();
+    const host = (this as any).renderer?.domElement?.parentElement ?? document.body;
+    if (!host) return;
+    const el = document.createElement('div');
+    el.style.cssText =
+      'position:fixed;inset:0;z-index:10009;pointer-events:none;display:flex;align-items:center;justify-content:center;' +
+      'background:rgba(127,29,29,0.28);';
+    el.innerHTML = `<div style="font-size:38px;font-weight:900;color:#fca5a5;text-shadow:0 4px 20px rgba(0,0,0,0.85);letter-spacing:1px;">${reason || '실패!'}</div>`;
+    host.appendChild(el);
+    this._deathToastEl = el;
+  }
+
+  private showResultOverlay(isClear: boolean): void {
+    this.hideResultOverlay();
+    const self = this as any;
+    const host = self.renderer?.domElement?.parentElement ?? document.body;
+    if (!host) return;
+
+    const rawAcc = typeof self.getXAcc === 'function' ? Number(self.getXAcc()) : NaN;
+    const accText = Number.isFinite(rawAcc) ? `${(rawAcc <= 1 ? rawAcc * 100 : rawAcc).toFixed(2)}%` : '-';
+    const totalTiles = Math.max(1, Number(self.tileCount || self.levelData?.tiles?.length || 1));
+    const progress = isClear
+      ? '100.0'
+      : Math.min(99.9, ((this.currentTileIndex + 1) / totalTiles) * 100).toFixed(1);
+
+    const c = (self.marginCounts ?? []) as number[];
+    const HM = HitMargin as any;
+    const perfects = (c[HM.Perfect] || 0) + (c[HM.Auto] || 0);
+    const earlyLate =
+      (c[HM.EarlyPerfect] || 0) +
+      (c[HM.LatePerfect] || 0) +
+      (c[HM.VeryEarly] || 0) +
+      (c[HM.VeryLate] || 0);
+    const misses =
+      (c[HM.TooEarly] || 0) +
+      (c[HM.TooLate] || 0) +
+      (c[HM.FailMiss] || 0) +
+      (c[HM.FailOverload] || 0) +
+      (c[HM.Multipress] || 0);
+
+    const el = document.createElement('div');
+    el.style.cssText =
+      'position:fixed;inset:0;z-index:10010;display:flex;align-items:center;justify-content:center;' +
+      'background:rgba(5,8,18,0.68);backdrop-filter:blur(6px);';
+
+    const accent = isClear ? '#4ade80' : '#f87171';
+    const title = isClear ? '축하합니다! 클리어!' : (this._lastFailReason || '실패!');
+
+    el.innerHTML = `
+      <div style="background:rgba(15,23,42,0.95);border:1.5px solid ${accent};border-radius:18px;padding:24px 28px;min-width:290px;max-width:90vw;color:#fff;text-align:center;box-shadow:0 16px 40px rgba(0,0,0,0.6);">
+        <div style="font-size:25px;font-weight:900;color:${accent};margin-bottom:6px;">${title}</div>
+        <div style="font-size:14px;color:#cbd5e1;margin-bottom:16px;">진행률 <b>${progress}%</b></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px;background:rgba(255,255,255,0.06);padding:12px;border-radius:12px;">
+          <div>
+            <div style="font-size:12px;color:#94a3b8;">정확도 (X-Acc)</div>
+            <div style="font-size:21px;font-weight:800;color:#38bdf8;">${accText}</div>
+          </div>
+          <div>
+            <div style="font-size:12px;color:#94a3b8;">죽은 횟수</div>
+            <div style="font-size:21px;font-weight:800;color:#fbbf24;">${this._sessionDeaths}회</div>
+          </div>
+        </div>
+        <div style="font-size:12px;color:#94a3b8;margin-bottom:18px;">
+          완벽 <b style="color:#4ade80;">${perfects}</b> · 빠름/느림 <b style="color:#facc15;">${earlyLate}</b> · 실수 <b style="color:#f87171;">${misses}</b>
+        </div>
+        <div style="display:flex;gap:10px;justify-content:center;">
+          <button id="adojas-btn-retry" type="button" style="flex:1;background:#3b82f6;color:#fff;border:none;border-radius:12px;padding:12px 18px;font-size:15px;font-weight:800;cursor:pointer;">다시 시작</button>
+          <button id="adojas-btn-close" type="button" style="background:rgba(255,255,255,0.12);color:#e2e8f0;border:none;border-radius:12px;padding:12px 16px;font-size:14px;font-weight:700;cursor:pointer;">닫기</button>
+        </div>
+      </div>
+    `;
+
+    el.querySelector('#adojas-btn-retry')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.hideResultOverlay();
+      if (self.manualMode) {
+        this.retryManual();
+      } else {
+        self.resetPlayer?.();
+      }
+    });
+
+    el.querySelector('#adojas-btn-close')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this._sessionDeaths = 0;
+      this.hideResultOverlay();
+      this.stopPlay();
+    });
+
+    host.appendChild(el);
+    this._resultOverlayEl = el;
+  }
+  
   /** 死亡后完整重开：清死亡状态、回到开头、音乐/打拍音重播。 */
   public retryManual(): void {
     this.inputQueue.clear(); // 官方状态切换时 ClearKeys：重开后旧事件不能参与新一局判定
     this._manualDead = false;
+        this.hideResultOverlay();
+    if (this._levelCleared) this._sessionDeaths = 0;
+    this._levelCleared = false;
     this._consecMisses = 0;
     this._keysDown = 0;
     this.deaths = 0;
@@ -2363,7 +2477,11 @@ export class Player implements IPlayer {
       if (ev.type === 'down') {
         // 死亡后按任意键 → 从开头重开；本次 drain 剩余事件一并作废
         // （官方状态切换时 ClearKeys，restart 后的旧事件不能参与新一局判定）
-        if (this._manualDead) { this.retryManual(); return; }
+        if (this._manualDead) {
+          if (performance.now() - this._manualDeadAt < 750) return;
+          this.retryManual();
+          return;
+        }
         this._keysDown++;
         // GO 后到首个落点判定窗口开始前：按键忽略（避免提前按被判 TooEarly）
         if (this.isPreStartGraceActive()) continue;
@@ -2507,6 +2625,20 @@ export class Player implements IPlayer {
    * 死亡条件：TooEarly/TooLate/OverPress/慢速到界 → Die → 非不死即真死。
    */
   private manualDie(margin: HitMargin): void {
+        if (this._manualDead) return;
+    this._manualDeadAt = performance.now();
+    this._sessionDeaths++;
+    const HM = HitMargin as any;
+    const mName = String(HM[margin] ?? margin ?? '').toLowerCase();
+    if (mName.includes('tooearly')) {
+      this._lastFailReason = '너무 빠름!!';
+    } else if (mName.includes('toolate')) {
+      this._lastFailReason = '너무 느림!!';
+    } else if (mName.includes('overload') || mName.includes('overpress') || mName.includes('multipress')) {
+      this._lastFailReason = '과부하!!';
+    } else {
+      this._lastFailReason = '실패 (미스)';
+    }
     this._manualDead = true;
     this._consecMisses = 0;
     this.judgeDeadTiles++;
@@ -2523,6 +2655,12 @@ export class Player implements IPlayer {
     // 死亡后停止打拍音（手动模式下命中音效由 playHitForTile 单发，连续轨道不应继续播放）
     this.hitsoundManager.stop();
   }
+      this.showDeathToast(this._lastFailReason);
+    window.setTimeout(() => {
+      if (this._manualDead) {
+        this.showResultOverlay(false);
+      }
+    }, 550);
 
   /**
    * 游戏时间线起点（秒）：elapsedTime 到 timeInLevel（tile 时间线）的偏移。
