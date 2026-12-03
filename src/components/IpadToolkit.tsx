@@ -18,17 +18,88 @@ import { getSharedAudioContext } from "../lib/Player/HTMLAudioMusic"
 
 type TabId = "sync" | "calibrate" | "options"
 
+interface ToolkitPosition {
+  x: number
+  y: number
+}
+
 const BEAT_INTERVAL_SEC = 0.5 // 120 BPM
 const WARMUP_TAPS = 2
 const TARGET_TAPS = 10
 
+const POS_STORAGE_KEY = "re_adojas_toolkit_pos_v1"
+const HIDDEN_STORAGE_KEY = "re_adojas_toolkit_hidden_v1"
+
+function getInitialPosition(): ToolkitPosition {
+  if (typeof window === "undefined") return { x: 16, y: 12 }
+  try {
+    const raw = localStorage.getItem(POS_STORAGE_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<ToolkitPosition>
+      if (typeof parsed.x === "number" && typeof parsed.y === "number") {
+        return {
+          x: Math.max(8, Math.min(window.innerWidth - 140, parsed.x)),
+          y: Math.max(8, Math.min(window.innerHeight - 48, parsed.y)),
+        }
+      }
+    }
+  } catch {
+    // 스토리지 접근 실패 시 기본 위치 사용
+  }
+  return { x: Math.max(12, window.innerWidth - 210), y: 12 }
+}
+
+function getInitialHidden(): boolean {
+  try {
+    return localStorage.getItem(HIDDEN_STORAGE_KEY) === "1"
+  } catch {
+    return false
+  }
+}
+
+function getVfxGuardApi() {
+  return (window as unknown as {
+    __RE_ADOJAS_IPAD__?: {
+      getSettings?: () => {
+        disableVfx: boolean
+        liteBloom: boolean
+        preventWhiteout: boolean
+        hitsoundEnabled: boolean
+        maxDpr: number
+      }
+      updateSettings?: (patch: Record<string, unknown>) => unknown
+      resetVfx?: () => number
+    }
+  }).__RE_ADOJAS_IPAD__
+}
+
 export default function IpadToolkit() {
   const [open, setOpen] = useState(false)
+  const [hidden, setHidden] = useState<boolean>(() => getInitialHidden())
+  const [pos, setPos] = useState<ToolkitPosition>(() => getInitialPosition())
   const [tab, setTab] = useState<TabId>("sync")
   const [config, setConfig] = useState<IpadConfig>(() => getIpadConfig())
   const [delayMs, setDelayMs] = useState<number>(() => getStoredMusicDelayMs())
   const [stats, setStats] = useState<SyncStats>(() => getSyncStats())
   const [toast, setToast] = useState<string>("")
+  const [maxDpr, setMaxDpr] = useState<number>(() => getVfxGuardApi()?.getSettings?.()?.maxDpr ?? 2)
+
+  // ── 드래그 이동 상태 ──
+  const dragRef = useRef<{
+    active: boolean
+    moved: boolean
+    startX: number
+    startY: number
+    origX: number
+    origY: number
+  }>({
+    active: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    origX: 0,
+    origY: 0,
+  })
 
   // ── 자동 박자 보정 테스트 상태 ──
   const [calibrating, setCalibrating] = useState(false)
@@ -50,6 +121,18 @@ export default function IpadToolkit() {
     setTimeout(() => setToast(""), 2400)
   }, [])
 
+  // 화면 회전·크기 변경 시 도구가 화면 밖으로 나가지 않도록 자동 보정
+  useEffect(() => {
+    const handleResize = () => {
+      setPos((prev) => ({
+        x: Math.max(8, Math.min(window.innerWidth - 130, prev.x)),
+        y: Math.max(8, Math.min(window.innerHeight - 48, prev.y)),
+      }))
+    }
+    window.addEventListener("resize", handleResize)
+    return () => window.removeEventListener("resize", handleResize)
+  }, [])
+
   useEffect(() => {
     const onCfg = () => setConfig(getIpadConfig())
     const onDelay = () => setDelayMs(getStoredMusicDelayMs())
@@ -65,7 +148,7 @@ export default function IpadToolkit() {
     }
   }, [])
 
-  // 눈부심 완화 필터 적용 (과도한 하얀 섬광 보호)
+  // 눈부심 완화 필터 적용
   useEffect(() => {
     const root = document.getElementById("root")
     if (!root) return
@@ -74,6 +157,88 @@ export default function IpadToolkit() {
       root.style.filter = ""
     }
   }, [config.eyeComfortMode])
+
+  const updateHidden = useCallback((nextHidden: boolean) => {
+    setHidden(nextHidden)
+    if (nextHidden) setOpen(false)
+    try {
+      localStorage.setItem(HIDDEN_STORAGE_KEY, nextHidden ? "1" : "0")
+    } catch {
+      // 무시
+    }
+  }, [])
+
+  // 드래그 시작
+  const handleDragStart = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('[data-no-drag="true"]')) return
+
+      e.currentTarget.setPointerCapture(e.pointerId)
+      dragRef.current = {
+        active: true,
+        moved: false,
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: pos.x,
+        origY: pos.y,
+      }
+    },
+    [pos.x, pos.y],
+  )
+
+  // 드래그 중 이동
+  const handleDragMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.active) return
+    const dx = e.clientX - dragRef.current.startX
+    const dy = e.clientY - dragRef.current.startY
+    if (Math.hypot(dx, dy) > 6) {
+      dragRef.current.moved = true
+    }
+    if (!dragRef.current.moved) return
+
+    const nextX = Math.max(8, Math.min(window.innerWidth - 130, dragRef.current.origX + dx))
+    const nextY = Math.max(8, Math.min(window.innerHeight - 48, dragRef.current.origY + dy))
+    setPos({ x: nextX, y: nextY })
+  }, [])
+
+  // 드래그 종료 (움직이지 않았으면 열기 토글)
+  const handleDragEnd = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>, toggleOnTap: boolean) => {
+      if (!dragRef.current.active) return
+      const wasMoved = dragRef.current.moved
+      dragRef.current.active = false
+      try {
+        e.currentTarget.releasePointerCapture(e.pointerId)
+      } catch {
+        // 무시
+      }
+
+      if (wasMoved) {
+        try {
+          localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(pos))
+        } catch {
+          // 무시
+        }
+      } else if (toggleOnTap) {
+        setOpen(true)
+      }
+    },
+    [pos],
+  )
+
+  // 빠른 다시 시작 트리거
+  const triggerQuickRestart = useCallback(() => {
+    const globalRetry = (window as unknown as { __RE_ADOJAS_RETRY__?: () => void }).__RE_ADOJAS_RETRY__
+    if (typeof globalRetry === "function") {
+      globalRetry()
+      showToast("처음부터 다시 시작합니다")
+      return
+    }
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR", keyCode: 82, bubbles: true }))
+    window.dispatchEvent(new KeyboardEvent("keyup", { key: "r", code: "KeyR", keyCode: 82, bubbles: true }))
+    showToast("다시 시작 실행됨")
+  }, [showToast])
 
   const stopCalibration = useCallback(() => {
     if (timerRef.current !== null) {
@@ -186,7 +351,6 @@ export default function IpadToolkit() {
 
       if (count >= TARGET_TAPS) {
         const sorted = [...validOffsetsRef.current].sort((a, b) => a - b)
-        // 상·하위 극단값 2개씩 제거 후 평균 산출
         const trimmed = sorted.length >= 6 ? sorted.slice(2, sorted.length - 2) : sorted
         const avg = Math.round(trimmed.reduce((a, b) => a + b, 0) / trimmed.length)
         setMeasuredOffsetMs(avg)
@@ -221,8 +385,28 @@ export default function IpadToolkit() {
   }
 
   const toggleConfig = (key: keyof IpadConfig) => {
-    const next = updateIpadConfig({ [key]: !config[key] } as Partial<IpadConfig>)
+    const nextVal = !config[key]
+    const next = updateIpadConfig({ [key]: nextVal } as Partial<IpadConfig>)
     setConfig(next)
+
+    // Player.ts의 VFX 가드 설정과 실시간 동기화
+    const guard = getVfxGuardApi()
+    if (guard?.updateSettings) {
+      if (key === "noVfx") {
+        guard.updateSettings({ disableVfx: nextVal })
+      } else if (key === "eyeComfortMode") {
+        guard.updateSettings({ preventWhiteout: nextVal })
+      } else if (key === "instantHitsound") {
+        guard.updateSettings({ hitsoundEnabled: nextVal })
+      }
+    }
+  }
+
+  const changeDprPreset = (dpr: number) => {
+    setMaxDpr(dpr)
+    getVfxGuardApi()?.updateSettings?.({ maxDpr: dpr })
+    window.dispatchEvent(new Event("resize"))
+    showToast(`화면 화질 배율 ${dpr}x 적용됨`)
   }
 
   const syncVerdict =
@@ -234,46 +418,131 @@ export default function IpadToolkit() {
           ? `평균 +${stats.avgMs}ms 느리게 입력 중 (아래 자동 보정 추천)`
           : `평균 ${stats.avgMs}ms 빠르게 입력 중 (아래 자동 보정 추천)`
 
+  // 1. 숨기기 상태: 화면 오른쪽 가장자리에 방해 안 되는 초소형 반투명 핸들만 표시
+  if (hidden) {
+    return (
+      <button
+        type="button"
+        onClick={() => updateHidden(false)}
+        aria-label="iPad 도구 다시 보이기"
+        style={{ top: `${Math.max(48, Math.min(typeof window !== "undefined" ? window.innerHeight - 80 : 300, pos.y))}px` }}
+        className="fixed right-0 z-[10050] flex h-11 w-6 items-center justify-center rounded-l-xl border border-r-0 border-white/20 bg-zinc-900/45 text-xs font-bold text-white/75 backdrop-blur-sm transition active:scale-95 active:bg-zinc-800/80"
+      >
+        ‹
+      </button>
+    )
+  }
+
+  // 확장 패널이 화면 밖으로 잘리지 않도록 좌표 보정
+  const panelLeft =
+    typeof window !== "undefined" ? Math.max(8, Math.min(window.innerWidth - 348, pos.x)) : pos.x
+  const panelTop =
+    typeof window !== "undefined" ? Math.max(8, Math.min(window.innerHeight - 420, pos.y)) : pos.y
+
   return (
-    <div data-ipad-toolkit="true" className="fixed top-2 right-2 z-[10050] select-none font-sans">
-      {/* 초소형 플로팅 버튼 */}
+    <div
+      data-ipad-toolkit="true"
+      style={{
+        left: `${open ? panelLeft : pos.x}px`,
+        top: `${open ? panelTop : pos.y}px`,
+      }}
+      className="fixed z-[10050] select-none font-sans"
+    >
+      {/* 2. 닫혀 있는 플로팅 바 (손가락 드래그 이동 + 빠른 재시작 + 숨기기) */}
       {!open && (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="flex items-center gap-1.5 rounded-full border border-white/20 bg-zinc-900/75 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md active:scale-95"
+        <div
+          onPointerDown={handleDragStart}
+          onPointerMove={handleDragMove}
+          onPointerUp={(e) => handleDragEnd(e, true)}
+          onPointerCancel={(e) => handleDragEnd(e, false)}
+          className="flex touch-none items-center gap-1 rounded-full border border-white/20 bg-zinc-900/80 p-1 text-xs font-semibold text-white shadow-lg backdrop-blur-md"
         >
-          <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
-          <span>iPad 도구</span>
-          {stats.hitCount >= 3 && (
-            <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
-              {stats.avgMs >= 0 ? `+${stats.avgMs}` : stats.avgMs}ms
-            </span>
-          )}
-        </button>
+          <div className="flex cursor-grab items-center gap-1.5 px-2 py-1 active:cursor-grabbing">
+            <span className="text-[11px] text-zinc-400">⠿</span>
+            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400" />
+            <span>iPad 도구</span>
+            {stats.hitCount >= 3 && (
+              <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                {stats.avgMs >= 0 ? `+${stats.avgMs}` : stats.avgMs}ms
+              </span>
+            )}
+          </div>
+
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={(e) => {
+              e.stopPropagation()
+              triggerQuickRestart()
+            }}
+            title="처음부터 다시 시작"
+            className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-500/85 text-xs font-extrabold text-white active:scale-90"
+          >
+            ↻
+          </button>
+
+          <button
+            type="button"
+            data-no-drag="true"
+            onClick={(e) => {
+              e.stopPropagation()
+              updateHidden(true)
+            }}
+            title="도구 숨기기"
+            className="flex h-7 items-center justify-center rounded-full bg-white/10 px-2 text-[11px] text-zinc-300 active:scale-90"
+          >
+            숨김
+          </button>
+        </div>
       )}
 
-      {/* 확장 패널 */}
+      {/* 3. 확장 패널 */}
       {open && (
-        <div className="w-[330px] max-w-[92vw] overflow-hidden rounded-2xl border border-white/15 bg-zinc-950/92 text-zinc-100 shadow-2xl backdrop-blur-xl">
-          {/* 헤더 */}
-          <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+        <div className="w-[340px] max-w-[94vw] overflow-hidden rounded-2xl border border-white/15 bg-zinc-950/94 text-zinc-100 shadow-2xl backdrop-blur-xl">
+          {/* 드래그 가능한 헤더 */}
+          <div
+            onPointerDown={handleDragStart}
+            onPointerMove={handleDragMove}
+            onPointerUp={(e) => handleDragEnd(e, false)}
+            onPointerCancel={(e) => handleDragEnd(e, false)}
+            className="flex touch-none cursor-grab items-center justify-between border-b border-white/10 px-3.5 py-2.5 active:cursor-grabbing"
+          >
             <div>
-              <div className="text-sm font-bold text-white">ADOJAS iPad 도구</div>
+              <div className="flex items-center gap-1.5 text-sm font-bold text-white">
+                <span className="text-zinc-400">⠿</span>
+                <span>ADOJAS iPad 도구</span>
+              </div>
               <div className="text-[11px] text-zinc-400">
-                현재 오프셋: <span className="font-semibold text-emerald-400">{delayMs >= 0 ? `+${delayMs}` : delayMs}ms</span>
+                현재 오프셋:{" "}
+                <span className="font-semibold text-emerald-400">{delayMs >= 0 ? `+${delayMs}` : delayMs}ms</span>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                stopCalibration()
-                setOpen(false)
-              }}
-              className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-medium text-zinc-200 active:bg-white/20"
-            >
-              닫기
-            </button>
+            <div className="flex items-center gap-1.5" data-no-drag="true">
+              <button
+                type="button"
+                onClick={triggerQuickRestart}
+                className="rounded-lg bg-blue-500 px-2.5 py-1.5 text-xs font-bold text-white active:scale-95"
+              >
+                ↻ 재시작
+              </button>
+              <button
+                type="button"
+                onClick={() => updateHidden(true)}
+                className="rounded-lg bg-white/10 px-2 py-1.5 text-xs font-medium text-zinc-300 active:bg-white/20"
+              >
+                숨기기
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  stopCalibration()
+                  setOpen(false)
+                }}
+                className="rounded-lg bg-white/15 px-2.5 py-1.5 text-xs font-semibold text-white active:bg-white/25"
+              >
+                닫기
+              </button>
+            </div>
           </div>
 
           {/* 탭 */}
@@ -424,7 +693,35 @@ export default function IpadToolkit() {
 
           {/* 탭 3: 아이패드 편의 설정 */}
           {tab === "options" && (
-            <div className="space-y-2.5 p-4 text-xs">
+            <div className="max-h-[62vh] space-y-2.5 overflow-y-auto p-4 text-xs">
+              {/* 화면 해상도 배율 선택 */}
+              <div className="rounded-xl bg-white/5 px-3 py-2.5">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="font-semibold text-white">화면 화질 배율 (선명도)</span>
+                  <span className="text-[10px] text-emerald-300">{maxDpr}x</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { val: 2, label: "2.0x 선명" },
+                    { val: 1.5, label: "1.5x 균형" },
+                    { val: 1.25, label: "1.25x 가벼움" },
+                  ].map((item) => (
+                    <button
+                      key={item.val}
+                      type="button"
+                      onClick={() => changeDprPreset(item.val)}
+                      className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
+                        maxDpr === item.val
+                          ? "bg-emerald-500 text-zinc-950"
+                          : "bg-white/10 text-zinc-200 active:bg-white/20"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <label className="flex items-center justify-between rounded-xl bg-white/5 px-3 py-2.5">
                 <div>
                   <div className="font-semibold text-white">한국어 메뉴 적용</div>
@@ -488,7 +785,7 @@ export default function IpadToolkit() {
               <label className="flex items-center justify-between rounded-xl bg-white/5 px-3 py-2.5">
                 <div>
                   <div className="font-semibold text-white">화면 왜곡(VFX) 차단</div>
-                  <div className="text-[10px] text-zinc-400">5단계 1줄 패치 적용 시 셰이더 차단</div>
+                  <div className="text-[10px] text-zinc-400">필터·거울·섬광 셰이더 차단</div>
                 </div>
                 <input
                   type="checkbox"
@@ -497,6 +794,17 @@ export default function IpadToolkit() {
                   className="h-4 w-4 accent-emerald-500"
                 />
               </label>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false)
+                  triggerQuickRestart()
+                }}
+                className="w-full rounded-xl bg-blue-500 py-2.5 text-xs font-extrabold text-white active:scale-[0.99]"
+              >
+                ↻ 처음부터 다시 시작
+              </button>
             </div>
           )}
         </div>
