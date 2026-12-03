@@ -6281,7 +6281,7 @@ export class Player implements IPlayer {
     this.audioDriftSynced = true;
     // 预启动倒计时期间：音乐保持暂停，GO 时由 updatePlayer 统一播放
       if (this.preStartHoldMs <= 0 && this.music && this.music.hasAudio) {
-    (this.music as any).seek?.(Math.max(0, currentTimeInSeconds - this.musicStartDelay));
+    (this.music as any).seek?.(Math.max(0, this.elapsedTime / 1000 - this.musicStartDelay));
     this.music.resume();
   }
     
