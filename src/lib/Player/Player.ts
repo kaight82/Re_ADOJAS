@@ -6278,11 +6278,12 @@ export class Player implements IPlayer {
     }
     // 恢复后重新做一次漂移校正：音乐元素 resume 可能引入启动延迟，
     // 校正会同时重定位打拍音（restartHitsoundsAtCurrentTime）。
-    this.audioDriftSynced = false;
+    this.audioDriftSynced = true;
     // 预启动倒计时期间：音乐保持暂停，GO 时由 updatePlayer 统一播放
-    if (this.preStartHoldMs <= 0 && this.music && (this.music as any).hasAudio ? this.music.hasAudio : false) {
-      this.music.resume();
-    }
+      if (this.preStartHoldMs <= 0 && this.music && this.music.hasAudio) {
+    (this.music as any).seek?.(Math.max(0, currentTimeInSeconds - this.musicStartDelay));
+    this.music.resume();
+  }
     
     const currentTimeInSeconds = this.elapsedTime / 1000;
     const timeInLevel = currentTimeInSeconds - this.getTimeOrigin();
