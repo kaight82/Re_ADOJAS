@@ -4927,15 +4927,10 @@ export class Player implements IPlayer {
     if (this.timelineManager.isRewound(t0)) {
       this.bloomEnabled = false;
       this.filterManager?.reset();
-        this.flashEffect?.stop();
-  this.flashEffect?.reset();
-  this.hallOfMirrors?.reset();
-  (window as any).__RE_ADOJAS_IPAD__?.resetVfx?.();
-
       this.flashEffect?.stop();
-this.flashEffect?.reset();
-this.hallOfMirrors?.reset();
-(window as any).__RE_ADOJAS_IPAD__?.resetVfx?.();
+      this.flashEffect?.reset();
+      this.hallOfMirrors?.reset();
+      (window as any).__RE_ADOJAS_IPAD__?.resetVfx?.();
       this.tileColorManager?.initTileColors();
       this.tiles?.forEach((_, id) => this.updateTileMeshColor(parseInt(id)));
     }
@@ -4949,13 +4944,27 @@ this.hallOfMirrors?.reset();
       const tP = performance.now();
       for (const ev of triggeredEvents) {
         switch (ev.eventType) {
-                case 'Bloom': if (!(window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) this.processBloomEvent(ev); break;
-      case 'HallOfMirrors': if (!(window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) this.processHallOfMirrorsEvent(ev); break;
-      case 'SetFilter':
-      case 'SetFilterAdvanced': if (!(window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) this.processFilterEvent(ev, t0); break;
-      case 'Flash': if (!(window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) this.processFlashEvent(ev); break;
-      case 'ShakeScreen': if (!(window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) this.processShakeScreenEvent(ev); break;
-
+          case 'Bloom':
+            if (vfxDisabled) break;
+            this.processBloomEvent(ev);
+            break;
+          case 'HallOfMirrors':
+            if (vfxDisabled) break;
+            this.processHallOfMirrorsEvent(ev);
+            break;
+          case 'SetFilter':
+          case 'SetFilterAdvanced':
+            if (vfxDisabled) break;
+            this.processFilterEvent(ev, t0);
+            break;
+          case 'Flash':
+            if (vfxDisabled) break;
+            this.processFlashEvent(ev);
+            break;
+          case 'ShakeScreen':
+            if (vfxDisabled) break;
+            this.processShakeScreenEvent(ev);
+            break;
           case 'SetCustomBG':
           case 'CustomBackground': this.processCustomBGEvent(ev); break;
           case 'RecolorTrack': this.processRecolorEvent(ev); break;
@@ -4967,8 +4976,9 @@ this.hallOfMirrors?.reset();
             break;
         }
       }
-      if (!(window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) this.filterManager?.update(t0);
-      this.filterManager?.update(t0);
+      if (!vfxDisabled) {
+        this.filterManager?.update(t0);
+      }
       this.perfAdd('events', performance.now() - tP);
     }
 
@@ -5369,9 +5379,10 @@ this.hallOfMirrors?.reset();
         if (backdropActive) this.ensureBackdropTarget();
         const backdropReady = backdropActive && !!this.backdropRT && !!this.blitPass;
 
-        const bloomActive = this.bloomEnabled && !isWebGPU
+        const vfxDisabled = Boolean((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx);
+        const bloomActive = !vfxDisabled && this.bloomEnabled && !isWebGPU
           && !!this.bloomEffect && this.bloomEffect.getEnabled();
-        const filtersActive = !isWebGPU && !!this.filterManager && this.filterManager.hasActive();
+        const filtersActive = !vfxDisabled && !isWebGPU && !!this.filterManager && this.filterManager.hasActive();
         const finalTarget = backdropReady ? this.backdropRT : null;
 
         if (filtersActive) {
@@ -5660,28 +5671,22 @@ this.hallOfMirrors?.reset();
   }
 
   private processHallOfMirrorsEvent(event: any): void {
-          if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) {
+      if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) {
           this.homEnabled = false;
           return;
       }
-
-    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) { this.homEnabled = false; return; }
       const v = event?.enabled;
       this.homEnabled = !(v === false || v === 0 || v === '0' || v === 'Disabled' || v === 'false');
       if (this.homEnabled) this.homEverUsed = true;
-      // 一旦关卡里用过 HOM，就持续更新 history；关闭期间也更新，
-      // 这样重新开启时看到的是上一帧而不是很久以前的画面。
       if (this.homEnabled || this.homEverUsed) this.homEverUsed = true;
   }
 
   /** 跳转/从中间开始播放时，按当前时间重算 HOM 开关（不能只等事件再次触发）。 */
   private applyHallOfMirrorsAt(timeInLevel: number): void {
-          if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) {
+      if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) {
           this.homEnabled = false;
           return;
       }
-
-    if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) { this.homEnabled = false; return; }
       let on = false;
       let latest = -Infinity;
       const actions = this.levelData?.actions;
@@ -5707,10 +5712,10 @@ this.hallOfMirrors?.reset();
       if (!this.filterManager) return;
       const floor = Number(event?.floor ?? 0);
       const bpm = this.tileBPM[floor] || 100;
-      // 官方 duration 以当前砖的 crotchet 为单位；songPitch 与判定/装饰事件一致。
       const secPerBeat = (60 / bpm) / Math.max(0.1, this.songPitch);
       this.filterManager.handleEvent(event, eventTimeSec, secPerBeat);
   }
+
   private processBloomEvent(event: any): void {
       if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) {
           this.bloomEnabled = false;
@@ -5738,7 +5743,7 @@ this.hallOfMirrors?.reset();
       } else if (enabled === false || enabled === 'Disabled') {
           this.bloomEnabled = false;
       }
-      
+
       if (this.bloomEffect) {
           this.bloomEffect.setEnabled(this.bloomEnabled);
           this.bloomEffect.setThreshold(this.bloomThreshold / 100);
