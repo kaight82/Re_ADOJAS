@@ -5711,13 +5711,14 @@ this.hallOfMirrors?.reset();
       const secPerBeat = (60 / bpm) / Math.max(0.1, this.songPitch);
       this.filterManager.handleEvent(event, eventTimeSec, secPerBeat);
   }
-
-        if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) {
+  private processBloomEvent(event: any): void {
+      if ((window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.disableVfx) {
           this.bloomEnabled = false;
           this.bloomEffect?.setEnabled(false);
           return;
       }
-      
+      const enabled = event.enabled;
+
       if (enabled === true || enabled === 'Enabled' || enabled === '') {
           this.bloomEnabled = true;
           if (event.threshold !== undefined) this.bloomThreshold = event.threshold;
