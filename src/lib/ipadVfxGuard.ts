@@ -1,5 +1,6 @@
+```typescript
 // src/lib/ipadVfxGuard.ts
-// iPad Safari 최적화, 초저지연 얼불춤 스타일 타건음(킥+클랩), VFX/글로우 설정 관리
+// iPad Safari 최적화, 선명한 레티나 화질(2.0x), 얼불춤 스타일 타건음(킥+클랩), VFX/글로우 설정 관리
 
 export interface IpadVfxGuardSettings {
   disableVfx: boolean;         // 화면 왜곡·거울·섬광(VFX) 차단 (기본 true)
@@ -7,10 +8,11 @@ export interface IpadVfxGuardSettings {
   preventWhiteout: boolean;    // 하얀 섬광/과노출 차단
   autoResetOnRestart: boolean; // 재시작 시 셰이더 잔상 자동 초기화
   hitsoundEnabled: boolean;    // 초저지연 타건음 켜기
-  maxDpr: number;              // iPad 해상도 배율 상한 (GPU 부하·음 끊김 방지)
+  maxDpr: number;              // iPad 해상도 배율 상한 (2 = 레티나 원본 선명 화질)
 }
 
-const STORAGE_KEY = 're_adojas_ipad_vfx_guard_v2';
+// v3로 변경하여 이전 1.25 화질 제한 캐시를 초기화하고 선명 화질(2)을 즉시 적용
+const STORAGE_KEY = 're_adojas_ipad_vfx_guard_v3';
 
 const DEFAULT_SETTINGS: IpadVfxGuardSettings = {
   disableVfx: true,
@@ -18,7 +20,7 @@ const DEFAULT_SETTINGS: IpadVfxGuardSettings = {
   preventWhiteout: true,
   autoResetOnRestart: true,
   hitsoundEnabled: true,
-  maxDpr: 1.25,
+  maxDpr: 2,
 };
 
 let currentSettings: IpadVfxGuardSettings = loadSettings();
@@ -292,7 +294,7 @@ export function installIpadVfxGuard(): void {
   installed = true;
 
   installIpadDprCap();
-  // 일반 타일·행성이 검게 덮어쓰이는 버그 방지를 위해 WebGL 프로토타입 후킹은 사용하지 않고,
+  // 일반 타일·행성까지 검게 덮어쓰는 버그 방지를 위해 WebGL 프로토타입 후킹은 사용하지 않고,
   // Player.ts 내부에서 disableVfx / liteBloom / preventWhiteout을 직접 제어합니다.
   installTouchAndFullscreenLock();
 
@@ -303,3 +305,4 @@ export function installIpadVfxGuard(): void {
     playHitsound: playIpadHitsound,
   };
 }
+```
