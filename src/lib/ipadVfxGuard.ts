@@ -1,4 +1,3 @@
-```typescript
 // src/lib/ipadVfxGuard.ts
 // iPad Safari 최적화, 선명한 레티나 화질(2.0x), 얼불춤 스타일 타건음(킥+클랩), VFX/글로우 설정 관리
 
@@ -305,4 +304,3 @@ export function installIpadVfxGuard(): void {
     playHitsound: playIpadHitsound,
   };
 }
-```
