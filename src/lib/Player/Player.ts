@@ -79,7 +79,7 @@ export class Player implements IPlayer {
   /** 逐砖坐标（取代每砖一个 [x, y] 小数组；紧凑模式下是唯一的坐标来源）。 */
   private readonly tilePositions: TilePositions = new TilePositions(0);
   private targetFramerate: TargetFramerateType = 'auto';
-  private renderScale: RenderScaleType = '1.5';
+  private renderScale: RenderScaleType = Player.isMobileDevice() ? '1' : '1.5';
   /** 抗锯齿模式：auto = 桌面开 / 移动关（tiler GPU 上 MSAA 是带宽大户），on/off 强制。 */
   private antialiasMode: AntialiasModeType = 'auto';
 
@@ -524,7 +524,11 @@ export class Player implements IPlayer {
   private readonly isHugeLevel: boolean;
 
   constructor(levelData: Level, rendererType: 'webgl' | 'webgpu' = 'webgpu', opts?: { deferDecorations?: boolean }) {
-    this.rendererType = rendererType;
+    const isAppleMobile =
+      typeof navigator !== 'undefined' &&
+      (/iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+    this.rendererType = isAppleMobile ? 'webgl' : rendererType;
     this.levelData = levelData;
     const __perfTiles = levelData.tiles?.length ?? 0;
     this.isHugeLevel = __perfTiles > HUGE_TILE_THRESHOLD;
@@ -547,7 +551,7 @@ export class Player implements IPlayer {
     // Convert pathData to tiles if needed
     this.convertPathDataToTiles();
     
-        // iPad 도구 '다시 시작' 버튼 전역 연결
+    // iPad 도구 '다시 시작' 버튼 전역 연결
     (window as any).__RE_ADOJAS_RETRY__ = () => {
       if ((this as any).manualMode) {
         this.retryManual();
@@ -555,9 +559,6 @@ export class Player implements IPlayer {
         (this as any).resetPlayer?.();
       }
     };
-    
-      public createPlayer(container: HTMLElement): void {
-    this.container = container;
 
     // Initialize camera from settings
     this.cameraController = new CameraController(levelData, [], [], this.tilePositions);
@@ -2666,13 +2667,13 @@ export class Player implements IPlayer {
     }
     // 死亡后停止打拍音（手动模式下命中音效由 playHitForTile 单发，连续轨道不应继续播放）
     this.hitsoundManager.stop();
-  }
-      this.showDeathToast(this._lastFailReason);
+    this.showDeathToast(this._lastFailReason);
     window.setTimeout(() => {
       if (this._manualDead) {
         this.showResultOverlay(false);
       }
     }, 550);
+  }
 
   /**
    * 游戏时间线起点（秒）：elapsedTime 到 timeInLevel（tile 时间线）的偏移。
@@ -4050,11 +4051,12 @@ export class Player implements IPlayer {
     this.renderer.setPixelRatio(ratio);
   }
 
-  /** 手机/平板检测：触摸 + 移动 UA。用于关闭 MSAA 等填充率敏感的渲染特性。 */
+  /** 手机/平板检测：触摸 + 移动 UA（含 iPadOS 桌面 UA）。用于关闭 MSAA 等填充率敏感的渲染特性。 */
   private static isMobileDevice(): boolean {
     if (typeof navigator === 'undefined') return false;
+    const isIpadOS = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
     const touch = navigator.maxTouchPoints > 1 || 'ontouchstart' in window;
-    return touch && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+    return isIpadOS || (touch && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent));
   }
 
   /** 抗锯齿最终值：auto = 桌面开 / 移动关；on / off 强制。上下文创建时一次性生效。 */
@@ -5648,6 +5650,8 @@ export class Player implements IPlayer {
     this._musicScheduled = false;
     this.currentTileIndex = 0;
     this._manualDead = false;
+    this._levelCleared = false;
+    this.hideResultOverlay();
     this._consecMisses = 0;
     this.deaths = 0;
     this._judgeLastCorrectedTile = -1;
@@ -6272,6 +6276,8 @@ export class Player implements IPlayer {
     this.isPlaying = false;
     this.isPaused = false;
     this._manualDead = false;
+    this._levelCleared = false;
+    this.hideResultOverlay();
     this._consecMisses = 0;
     this._keysDown = 0;
     this.deaths = 0;
@@ -8239,6 +8245,10 @@ export class Player implements IPlayer {
     // Check if we are past the last tile (Infinite Rotation)
     if (tileIndex >= tileCountOf(this.levelData.tiles) - 1) {
         const lastIndex = tileCountOf(this.levelData.tiles) - 1;
+        if (this.manualMode && !this._manualDead && !this._levelCleared && lastIndex > 0) {
+            this._levelCleared = true;
+            this.showResultOverlay(true);
+        }
 
         {
              const pivotX = this.tilePositions.getX(lastIndex);
