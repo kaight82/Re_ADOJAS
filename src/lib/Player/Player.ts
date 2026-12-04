@@ -8663,24 +8663,6 @@ export class Player implements IPlayer {
     }
   }
 
-    // 关卡初始背景（settings.bgImage），此前一直没被应用
-    const s: any = this.levelData.settings || {};
-    if (matches(s.bgImage)) {
-      this.processCustomBGEvent({
-        eventType: 'CustomBackground',
-        color: s.backgroundColor,
-        bgImage: s.bgImage,
-        bgImageColor: s.bgImageColor,
-        bgDisplayMode: s.bgDisplayMode,
-        loopBG: s.bgLooping,
-        lockRot: s.bgLockRot,
-        scalingRatio: s.scalingRatio,
-        parallax: s.bgParallax,
-        imageSmoothing: s.bgSmoothing,
-      });
-    }
-  }
-  
   /**
    * Preload all decoration textures asynchronously
    * Call this after registering all decoration images and before startPlay
