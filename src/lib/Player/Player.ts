@@ -1619,49 +1619,11 @@ export class Player implements IPlayer {
   }
   
   /** 死亡后完整重开：清死亡状态、回到开头、音乐/打拍音重播。 */
+  /** 사망·클리어 후 완전 재시작: stopPlay -> startPlay 정상 흐름을 타서 싱크·배경·장식을 최초 실행과 100% 일치시킴 */
   public retryManual(): void {
-    this.inputQueue.clear(); // 官方状态切换时 ClearKeys：重开后旧事件不能参与新一局判定
-    this._manualDead = false;
-        this.hideResultOverlay();
-    if (this._levelCleared) this._sessionDeaths = 0;
     this._levelCleared = false;
-    this._consecMisses = 0;
-    this._keysDown = 0;
-    this.deaths = 0;
-    this._judgeLastCorrectedTile = -1;
-    this._judgeHitsoundPlayed = -1;
-    this._lastAutoJudgedTile = -1;
-    this.judgmentDisplay?.clear();
-    this.resetMarginStats();
-    this.resetTrailHistory();
-    this.hitErrorSamples = [];
-    this.currentTileIndex = 0;
-    this._litThroughFloorIndex = -1;
-    this.isPaused = false;
-    this.audioDriftSynced = false;
-    this.useAudioContextTime = false;
-    // 清掉谱面 SetFrameRate 的渲染限速，避免上一轮的限制带进下一次播放
-    this.frameRateEventInterval = 0;
-    this._updateErrors = 0;
-    this.preStartHoldMs = 0;
-    this.preStartHoldTotal = 0;
-    this.preStartHatTick = -1;
-    this.preStartTileIndex = -1;
-    this.preStartFrozenMs = 0;
-    this.preStartMusicStarted = false;
-    this.countdownText = '';
-    this._lastCountdownTick = -1;
-    this.elapsedTime = 0;
-    this.startTime = performance.now();
-    // 音乐从 0 重播
-    if (this.music.hasAudio) {
-      this.music.seek(0);
-      this.music.resume();
-    }
-    // 打拍音从 0 重播（独立时间线，死亡不影响其播放）
-    if (this.hitsoundManager && this.hitsoundManager.isSynthesized()) {
-      this.hitsoundManager.startAtOffset(0);
-    }
+    this.hideResultOverlay();
+    this.resetPlayer();
   }
 
   /** 注入 i18n 给判定文本使用。 */
