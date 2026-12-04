@@ -8620,13 +8620,7 @@ export class Player implements IPlayer {
     ]);
     keys.forEach((k) => this.decorationManager!.registerCustomImage(k, url));
   }
-  
-  /**
-   * Register a custom background image for SetCustomBG events
-   * @param filename The filename of the image (as referenced in level data)
-   * @param url The URL or base64 data URL of the image
-   */
-  public registerCustomBGImage(filename: string, url: string): void {
+    public registerCustomBGImage(filename: string, url: string): void {
     if (!filename) return;
     const normalized = filename.replace(/\\/g, '/').replace(/^\.\//, '').normalize('NFC');
     const baseName = normalized.split('/').pop() || normalized;
@@ -8636,17 +8630,39 @@ export class Player implements IPlayer {
     this.customBGImages.set(normalized.toLowerCase(), url);
     this.customBGImages.set(baseName, url);
     this.customBGImages.set(baseName.toLowerCase(), url);
-    // (8646번 줄부터 원래 코드가 자연스럽게 이어지고, 8666번 줄의 '}'에서 닫힘)
-  
-    // 背景图后注册（ZIP 载入顺序 / 手动载入）：如果它正是当前背景引用的图，
-    // 立即重放一次，让背景即时生效。
-    const matches = (wanted?: string): boolean =>
-      !!wanted && (wanted === filename || wanted.split(/[/\\]/).pop() === filename);
+
+    // 배경 이미지가 뒤늦게 등록된 경우(ZIP 로딩 순서 등) 현재 배경에 즉시 반영
+    const matches = (wanted?: string): boolean => {
+      if (!wanted) return false;
+      const wNorm = wanted.replace(/\\/g, '/').replace(/^\.\//, '').normalize('NFC');
+      const wBase = (wNorm.split('/').pop() || wNorm).toLowerCase();
+      return wanted === filename || wBase === baseName.toLowerCase();
+    };
+
     const ev = this._lastCustomBGEvent;
     if (ev && matches((ev.bgImage ?? ev.image) as string)) {
       this.processCustomBGEvent(ev);
       return;
     }
+
+    // 레벨 초기 배경(settings.bgImage) 즉시 적용
+    const s: any = this.levelData.settings || {};
+    if (matches(s.bgImage)) {
+      this.processCustomBGEvent({
+        eventType: 'CustomBackground',
+        color: s.backgroundColor,
+        bgImage: s.bgImage,
+        bgImageColor: s.bgImageColor,
+        bgDisplayMode: s.bgDisplayMode,
+        loopBG: s.bgLooping,
+        lockRot: s.bgLockRot,
+        scalingRatio: s.scalingRatio,
+        parallax: s.bgParallax,
+        imageSmoothing: s.bgSmoothing,
+      });
+    }
+  }
+
     // 关卡初始背景（settings.bgImage），此前一直没被应用
     const s: any = this.levelData.settings || {};
     if (matches(s.bgImage)) {
