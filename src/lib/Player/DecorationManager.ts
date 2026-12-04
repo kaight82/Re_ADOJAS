@@ -615,6 +615,7 @@ class DecorationInstance {
     }
     // 同深度平局的排名偏移（updateZRank 每帧按创建序分配）
     private _zRankOffset = 0;
+    private _zRankOrderOffset = 0;
     // currentOpacity = _opacityProp × _colorAlpha（ApplyColor 的语义）：
     // 是 `color.WithAlpha(color.a * opacity * num)`，两个因子各自可被 MoveDecorations
     // tween（opacity / color 的 alpha 通道），互不吞掉。分开存。
