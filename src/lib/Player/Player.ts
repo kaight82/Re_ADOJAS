@@ -79,7 +79,7 @@ export class Player implements IPlayer {
   /** 逐砖坐标（取代每砖一个 [x, y] 小数组；紧凑模式下是唯一的坐标来源）。 */
   private readonly tilePositions: TilePositions = new TilePositions(0);
   private targetFramerate: TargetFramerateType = 'auto';
-  private renderScale: RenderScaleType = Player.isMobileDevice() ? '1' : '1.5';
+  private renderScale: RenderScaleType = '1.5';
   /** 抗锯齿模式：auto = 桌面开 / 移动关（tiler GPU 上 MSAA 是带宽大户），on/off 强制。 */
   private antialiasMode: AntialiasModeType = 'auto';
 
@@ -6978,8 +6978,15 @@ export class Player implements IPlayer {
     //   localH = 10 × 本地砖距 / 官方砖距
     // 这样同一 zoom 下视野内的砖块数、装饰相对轨道/屏幕的比例都与官方一致。
     // DecorationManager 的屏幕锚定/剔除也使用同一个动态值。
-    const baseFrustumSize = baseFrustumSizeForShape(this.levelData?.settings?.tileShape);
-    
+    const rawBaseFrustumSize = baseFrustumSizeForShape(this.levelData?.settings?.tileShape);
+    const ipadCfg = (window as any).__RE_ADOJAS_IPAD__?.getSettings?.();
+    const fit16x9 = ipadCfg?.fit16x9OnIpad ?? Player.isMobileDevice();
+    const targetAspect = 16 / 9;
+    const aspectComp = fit16x9 && aspect < targetAspect ? targetAspect / aspect : 1;
+    const fovScale =
+      typeof ipadCfg?.fovScale === 'number' && ipadCfg.fovScale > 0 ? ipadCfg.fovScale : 1;
+    const baseFrustumSize = (rawBaseFrustumSize * aspectComp) / fovScale;
+    (window as any).__RE_ADOJAS_RESIZE__ = () => this.onWindowResize();
     this.camera.left = -baseFrustumSize * aspect / 2;
     this.camera.right = baseFrustumSize * aspect / 2;
     this.camera.top = baseFrustumSize / 2;
@@ -8604,9 +8611,18 @@ export class Player implements IPlayer {
    * @param url The URL or base64 data URL of the image
    */
   public registerDecorationImage(filename: string, url: string): void {
-    if (this.decorationManager) {
-      this.decorationManager.registerCustomImage(filename, url);
-    }
+    if (!this.decorationManager || !filename) return;
+    const normalized = filename.replace(/\\/g, '/').replace(/^\.\//, '').normalize('NFC');
+    const baseName = normalized.split('/').pop() || normalized;
+    const keys = new Set<string>([
+      filename,
+      filename.normalize('NFC'),
+      normalized,
+      normalized.toLowerCase(),
+      baseName,
+      baseName.toLowerCase(),
+    ]);
+    keys.forEach((k) => this.decorationManager!.registerCustomImage(k, url));
   }
   
   /**
@@ -8615,7 +8631,17 @@ export class Player implements IPlayer {
    * @param url The URL or base64 data URL of the image
    */
   public registerCustomBGImage(filename: string, url: string): void {
+    if (!filename) return;
+    const normalized = filename.replace(/\\/g, '/').replace(/^\.\//, '').normalize('NFC');
+    const baseName = normalized.split('/').pop() || normalized;
     this.customBGImages.set(filename, url);
+    this.customBGImages.set(filename.normalize('NFC'), url);
+    this.customBGImages.set(normalized, url);
+    this.customBGImages.set(normalized.toLowerCase(), url);
+    this.customBGImages.set(baseName, url);
+    this.customBGImages.set(baseName.toLowerCase(), url);
+  }
+  
     // 背景图后注册（ZIP 载入顺序 / 手动载入）：如果它正是当前背景引用的图，
     // 立即重放一次，让背景即时生效。
     const matches = (wanted?: string): boolean =>
