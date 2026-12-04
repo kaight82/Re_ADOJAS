@@ -2483,9 +2483,13 @@ export class Player implements IPlayer {
     if (events.length === 0) return;
     const timeOrigin = this.getTimeOrigin();
 
+    const touchOffsetMs =
+      (window as any).__RE_ADOJAS_IPAD__?.getSettings?.()?.touchOffsetMs ?? 0;
+
     for (let i = 0; i < events.length; i++) {
       const ev = events[i];
-      const timeInLevel = this.getElapsedTimeAt(ev.perfTime) / 1000 - timeOrigin;
+      const timeInLevel =
+        (this.getElapsedTimeAt(ev.perfTime) + touchOffsetMs) / 1000 - timeOrigin;
 
       if (ev.type === 'down') {
         // 死亡后按任意键 → 从开头重开；本次 drain 剩余事件一并作废
@@ -5693,6 +5697,22 @@ export class Player implements IPlayer {
       this.decorationManager.reset();
     }
 
+    // 재시작 시 이전 플레이의 배경 이벤트(_lastCustomBGEvent)를 지우고 맵 초기 배경으로 복원
+    this._lastCustomBGEvent = null;
+    const initSettings: any = this.levelData.settings || {};
+    this.processCustomBGEvent({
+      eventType: 'CustomBackground',
+      color: initSettings.backgroundColor,
+      bgImage: initSettings.bgImage,
+      bgImageColor: initSettings.bgImageColor,
+      bgDisplayMode: initSettings.bgDisplayMode,
+      loopBG: initSettings.bgLooping,
+      lockRot: initSettings.bgLockRot,
+      scalingRatio: initSettings.scalingRatio,
+      parallax: initSettings.bgParallax,
+      imageSmoothing: initSettings.bgSmoothing,
+    });
+
     // Seek to start time after all resets
     if (startAtMs > 0) {
       const s = this.levelData.settings;
@@ -5973,7 +5993,17 @@ export class Player implements IPlayer {
       }
       
       // Check if we have the image registered
-      const imageUrl = this.customBGImages.get(imagePath);
+    const normBgKey = String(imagePath || '')
+      .replace(/\\/g, '/')
+      .replace(/^\.\//, '')
+      .normalize('NFC');
+    const normBgBase = normBgKey.split('/').pop() || normBgKey;
+    const imageUrl =
+      this.customBGImages.get(imagePath) ??
+      this.customBGImages.get(normBgKey) ??
+      this.customBGImages.get(normBgKey.toLowerCase()) ??
+      this.customBGImages.get(normBgBase) ??
+      this.customBGImages.get(normBgBase.toLowerCase());
       if (!imageUrl) {
           console.warn('[Player] CustomBG image not registered:', imagePath);
           return;
@@ -6814,10 +6844,12 @@ export class Player implements IPlayer {
     const id = index.toString();
     const mesh = this.tiles.get(id);
     if (!mesh) {
-      // 纯实例快路径的砖没有 Mesh：直接改 InstancedMesh 的实例颜色。
+      // 纯实例快路径的砖没有 Mesh：直接改 InstancedMesh 的实例颜色与透明度。
       this.instancedMeshManager?.updateTileColor(index, color, bgcolor);
+      (this.instancedMeshManager as any)?.setTileVisibility?.(index, colorOpacity > 0.001);
       return;
     }
+
     if (mesh) {
       mesh.userData.trackColorOpacity = colorOpacity;
       const moveTrackOpacity = mesh.userData.opacity !== undefined ? mesh.userData.opacity : 1;
@@ -8569,6 +8601,8 @@ export class Player implements IPlayer {
     video.loop = this.levelData.settings?.loopVideo || false;
     video.muted = true;
     video.playsInline = true;
+    video.setAttribute('playsinline', 'true');
+    video.setAttribute('webkit-playsinline', 'true');
     video.preload = 'auto';
 
     this.videoElement = video;
