@@ -8636,7 +8636,7 @@ export class Player implements IPlayer {
     this.customBGImages.set(normalized.toLowerCase(), url);
     this.customBGImages.set(baseName, url);
     this.customBGImages.set(baseName.toLowerCase(), url);
-  }
+    // (8646번 줄부터 원래 코드가 자연스럽게 이어지고, 8666번 줄의 '}'에서 닫힘)
   
     // 背景图后注册（ZIP 载入顺序 / 手动载入）：如果它正是当前背景引用的图，
     // 立即重放一次，让背景即时生效。
